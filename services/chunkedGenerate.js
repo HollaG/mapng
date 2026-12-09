@@ -9,6 +9,7 @@
 import { chunkLayout, levelLattice, CHUNK_PX, OVERLAP_PX } from './chunkLayout.js';
 import { shapeRows } from './batchShape.js';
 import { exportChunked } from './chunkedExport.js';
+import { revokeTerrainTextureUrls } from './textureOnDemand.js';
 
 export const OVERVIEW_MAX_SIDE = 4096;
 // a shape is chunked when its power-of-two square would pass this (one grid up to here, as before)
@@ -50,7 +51,8 @@ export async function generateChunked({ fetch, center, W, H, mpp, footprint, gen
     const c = chunks[k];
     onStatus({ chunk: k + 1, of: chunks.length });
     const t0 = Date.now();
-    await fetch(L.chunkCenter(c), c.size, { ...baseOptions, processingMetersPerPixel: mpp, targetBounds: L.chunkBounds(c), footprint: { runs: c.runs }, chunkPrefetch: true });
+    const terrain = await fetch(L.chunkCenter(c), c.size, { ...baseOptions, processingMetersPerPixel: mpp, targetBounds: L.chunkBounds(c), footprint: { runs: c.runs }, chunkPrefetch: true });
+    revokeTerrainTextureUrls(terrain);
     log(`chunk ${c.key} (${k + 1}/${chunks.length}): data fetched and cached in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
   onStatus({ overview: true });

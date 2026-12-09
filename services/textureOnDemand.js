@@ -9,6 +9,14 @@ import { generateOSMTexture, generateHybridTexture, generateGameTexture } from '
 
 export const TEXTURE_KINDS = ['osm', 'hybrid', 'game'];
 
+/** Revoke the object URLs owned by a terrain that is being discarded. */
+export function revokeTerrainTextureUrls(terrainData) {
+  for (const kind of ['satellite', ...TEXTURE_KINDS]) {
+    const url = terrainData?.[`${kind}TextureUrl`];
+    if (typeof url === 'string' && url.startsWith('blob:')) URL.revokeObjectURL(url);
+  }
+}
+
 /** The painted texture a ground-texture choice needs: 'osm' | 'hybrid' | 'game', or null (satellite, none). */
 export const textureKindOf = (choice) => (choice === 'painted' ? 'hybrid' : TEXTURE_KINDS.includes(choice) ? choice : null);
 

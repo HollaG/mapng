@@ -23,6 +23,7 @@ export { parseLazFile };
 import { parseAscFiles, placeAscAtCenter } from './ascLoader.js';
 import { rasterizeLazOffThread } from "./lazClient.js";
 import { generateOSMTexture, generateHybridTexture, generateGameTexture } from "./osmTexture.js";
+import { revokeTerrainTextureUrls } from "./textureOnDemand.js";
 import * as GeoTIFF from "geotiff";
 import {
   resampleHeightAndImageOffThread,
@@ -2755,72 +2756,79 @@ export const fetchTerrainData = async (
     landCover: landCoverRead.landCover ?? null,
   };
 
-  // what covers the ground (ESA WorldCover), read once with the terrain
-  await attachLandCover(terrainData, { onProgress: (m) => onProgress?.(m), signal });
-  // which trees grow here, for the export's woods (downloaded now: the export downloads nothing; asked since the
-  // bounds were known, above)
-  await attachTreeSpecies(terrainData, { onProgress: (m) => onProgress?.(m), early: treeSpeciesEarly });
+  const encoding = [];
+  try {
+    // what covers the ground (ESA WorldCover), read once with the terrain
+    await attachLandCover(terrainData, { onProgress: (m) => onProgress?.(m), signal });
+    // which trees grow here, for the export's woods (downloaded now: the export downloads nothing; asked since the
+    // bounds were known, above)
+    await attachTreeSpecies(terrainData, { onProgress: (m) => onProgress?.(m), early: treeSpeciesEarly });
 
-  if (includeOSM && osmFeatures.length > 0) {
-    const options = { Roads: true, baseColor, onProgress };
-    // Each texture is painted on this thread and then encoded as a PNG, which takes about as long again
-    // (10 s for an 8 km map) and runs on another thread. In the desktop app's own process the next texture
-    // is painted while the last one encodes; in a browser tab they stay one after another, where three
-    // pictures of that size encoding at once is memory a tab may not have.
-    // (... and only up to OVERLAP_ENCODES_MAX_PX a side there too: at 8192 the three pictures and their encoders
-    // together were the whole Generate's peak, 8.65 GB against 6.8 GB one at a time (measured,
-    // scratch/memprobe/gen_peak.mjs; a 16 GB computer ran out of memory there, report MR-PM849Z))
-    const overlapEncodes = typeof window === 'undefined' && longSide <= OVERLAP_ENCODES_MAX_PX;
-    const encoding = [];
-    // (a picture's canvas the browser could not get the memory for throws InvalidStateError, "The object is in an invalid
-    // state", at its first drawing call: said as what it is, out of memory, with what to do (a website Generate at 16384
-    // ended on the bare text, report MR-EVAS7R, 2026-11-27))
-    const sayCanvasMemory = (work) => work.catch((e) => {
-      if (e?.name !== 'InvalidStateError') throw e;
-      throw new Error(pictureMemoryError(terrainData.width, terrainData.height, e));
-    });
-    const afterPainting = async (work0) => { const work = sayCanvasMemory(work0); if (overlapEncodes) encoding.push(work); else await work; };
-    // (a big map in the desktop app's own process: a picture's canvas is let go once its PNG exists. The job keeps
-    // the PNG and never the canvas (desktop/runner/jobFormat.mjs), and held to the end the three canvases and their
-    // PNGs were 3.4 GB of an 8192 map's 8 GB.)
-    const dropCanvas = typeof window === 'undefined' && longSide > OVERLAP_ENCODES_MAX_PX;
-    const kept = (result) => { if (dropCanvas && result.blob && result.canvas) { releaseCanvas(result.canvas); return null; } return result.canvas; };
-    if (generateOSMTextureAsset) {
-      onProgress?.("Generating OSM texture...");
-      await afterPainting(generateOSMTexture(terrainData, options).then((osmResult) => {
-        terrainData.osmTextureUrl = osmResult.url;
-        terrainData.osmTextureCanvas = kept(osmResult);
-        terrainData.osmTextureBlob = osmResult.blob || null;
-      }));
+    if (includeOSM && osmFeatures.length > 0) {
+      const options = { Roads: true, baseColor, onProgress };
+      // Each texture is painted on this thread and then encoded as a PNG, which takes about as long again
+      // (10 s for an 8 km map) and runs on another thread. In the desktop app's own process the next texture
+      // is painted while the last one encodes; in a browser tab they stay one after another, where three
+      // pictures of that size encoding at once is memory a tab may not have.
+      // (... and only up to OVERLAP_ENCODES_MAX_PX a side there too: at 8192 the three pictures and their encoders
+      // together were the whole Generate's peak, 8.65 GB against 6.8 GB one at a time (measured,
+      // scratch/memprobe/gen_peak.mjs; a 16 GB computer ran out of memory there, report MR-PM849Z))
+      const overlapEncodes = typeof window === 'undefined' && longSide <= OVERLAP_ENCODES_MAX_PX;
+      // (a picture's canvas the browser could not get the memory for throws InvalidStateError, "The object is in an invalid
+      // state", at its first drawing call: said as what it is, out of memory, with what to do (a website Generate at 16384
+      // ended on the bare text, report MR-EVAS7R, 2026-11-27))
+      const sayCanvasMemory = (work) => work.catch((e) => {
+        if (e?.name !== 'InvalidStateError') throw e;
+        throw new Error(pictureMemoryError(terrainData.width, terrainData.height, e));
+      });
+      const afterPainting = async (work0) => { const work = sayCanvasMemory(work0); if (overlapEncodes) encoding.push(work); else await work; };
+      // (a big map in the desktop app's own process: a picture's canvas is let go once its PNG exists. The job keeps
+      // the PNG and never the canvas (desktop/runner/jobFormat.mjs), and held to the end the three canvases and their
+      // PNGs were 3.4 GB of an 8192 map's 8 GB.)
+      const dropCanvas = typeof window === 'undefined' && longSide > OVERLAP_ENCODES_MAX_PX;
+      const kept = (result) => { if (dropCanvas && result.blob && result.canvas) { releaseCanvas(result.canvas); return null; } return result.canvas; };
+      if (generateOSMTextureAsset) {
+        onProgress?.("Generating OSM texture...");
+        await afterPainting(generateOSMTexture(terrainData, options).then((osmResult) => {
+          terrainData.osmTextureUrl = osmResult.url;
+          terrainData.osmTextureCanvas = kept(osmResult);
+          terrainData.osmTextureBlob = osmResult.blob || null;
+        }));
+      }
+
+      if (generateHybridTextureAsset) {
+        onProgress?.("Generating Hybrid texture...");
+        await afterPainting(generateHybridTexture(
+          terrainData,
+          { ...options, satelliteCanvas: hybridSatelliteCanvas },
+        ).then((hybridResult) => {
+          terrainData.hybridTextureUrl = hybridResult.url;
+          terrainData.hybridTextureCanvas = kept(hybridResult);
+          terrainData.hybridTextureBlob = hybridResult.blob || null;
+        }));
+      }
+
+      if (generateGameTextureAsset) {
+        onProgress?.("Generating game map texture...");
+        await afterPainting(generateGameTexture(terrainData, { ...options, satelliteCanvas: hybridSatelliteCanvas }).then((gameResult) => {
+          terrainData.gameTextureUrl = gameResult.url;
+          terrainData.gameTextureCanvas = kept(gameResult);
+          terrainData.gameTextureBlob = gameResult.blob || null;
+        }));
+      }
+      // (all of them done before the satellite picture they read is let go; the first failure is the error)
+      const failed = (await Promise.allSettled(encoding)).find((r) => r.status === 'rejected');
+      if (failed) throw failed.reason;
+
     }
-
-    if (generateHybridTextureAsset) {
-      onProgress?.("Generating Hybrid texture...");
-      await afterPainting(generateHybridTexture(
-        terrainData,
-        { ...options, satelliteCanvas: hybridSatelliteCanvas },
-      ).then((hybridResult) => {
-        terrainData.hybridTextureUrl = hybridResult.url;
-        terrainData.hybridTextureCanvas = kept(hybridResult);
-        terrainData.hybridTextureBlob = hybridResult.blob || null;
-      }));
-    }
-
-    if (generateGameTextureAsset) {
-      onProgress?.("Generating game map texture...");
-      await afterPainting(generateGameTexture(terrainData, { ...options, satelliteCanvas: hybridSatelliteCanvas }).then((gameResult) => {
-        terrainData.gameTextureUrl = gameResult.url;
-        terrainData.gameTextureCanvas = kept(gameResult);
-        terrainData.gameTextureBlob = gameResult.blob || null;
-      }));
-    }
-    // (all of them done before the satellite picture they read is let go; the first failure is the error)
-    const failed = (await Promise.allSettled(encoding)).find((r) => r.status === 'rejected');
-    if (failed) throw failed.reason;
-
+  } catch (error) {
+    // Overlapping texture encodes can still publish a URL after another step has failed.
+    await Promise.allSettled(encoding);
+    revokeTerrainTextureUrls(terrainData);
+    throw error;
+  } finally {
+    releaseCanvas(hybridSatelliteCanvas);
   }
-
-  releaseCanvas(hybridSatelliteCanvas);
   // (the export leaves objects out of the same areas)
   if (backgroundMask) terrainData.backgroundMask = backgroundMask;
   return terrainData;

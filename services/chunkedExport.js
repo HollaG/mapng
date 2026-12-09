@@ -5,6 +5,7 @@
 import { chunkLayout, levelLattice, CHUNK_PX, OVERLAP_PX } from './chunkLayout.js';
 import { createChunkMerger } from './chunkMerge.js';
 import { seamRoadLookup } from './chunkSeamRoads.js';
+import { revokeTerrainTextureUrls } from './textureOnDemand.js';
 
 export const SEAM_EASE_PX = 64;
 
@@ -98,20 +99,29 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
     const c = chunks[k]; const t0 = Date.now();
     signal?.throwIfAborted?.();
     onProgress({ chunk: k + 1, of: chunks.length, step: 'generate' });
-    const td = await inChunk(c, k, 'generating it from the cache', () => generateChunk(c, { bounds: L.chunkBounds(c), center: L.chunkCenter(c) }));
-    const seamBlend = seamBlendFor(c, finished);
-    // (the finished chunks' solved road heights, in this chunk's own metres: held in the seam's band)
     const off = L.chunkOffsetM(c);
-    const seamRoads = seamBlend && options.seamRoadPins !== false ? seamRoadLookup(finished.filter((f) => f.roads?.length).map((f) => ({ key: f.key, roads: f.roads, owns: (x, y) => { const gx = c.x0 + c.size / 2 + x / mpp; const gy = c.y0 + c.size / 2 - y / mpp; return gx >= f.core[0] && gx <= f.core[2] && gy >= f.core[1] && gy <= f.core[3]; }, dx: f.off.x - off.x, dy: f.off.y - off.y }))) : null;
-    signal?.throwIfAborted?.();
-    onProgress({ chunk: k + 1, of: chunks.length, step: 'export' });
     const chunkLevel = `${levelName}_c${c.key}`;
-    const res = await inChunk(c, k, 'exporting it', () => exportChunk(td, L.chunkCenter(c), {
-      ...options, levelName: chunkLevel, previewTitle: options.levelName || levelName, groundAsModels: true,
-      groundShape: { size: c.size, runs: c.runs },
-      chunkCore: [c.core[0] - c.x0, c.core[1] - c.y0, c.core[2] - c.x0, c.core[3] - c.y0],
-      seamBlend, seamRoads, keepFinalHeights: true,
-    }));
+    let blended = false;
+    let res;
+    {
+      const td = await inChunk(c, k, 'generating it from the cache', () => generateChunk(c, { bounds: L.chunkBounds(c), center: L.chunkCenter(c) }));
+      try {
+        const seamBlend = seamBlendFor(c, finished);
+        blended = !!seamBlend;
+        // (the finished chunks' solved road heights, in this chunk's own metres: held in the seam's band)
+        const seamRoads = seamBlend && options.seamRoadPins !== false ? seamRoadLookup(finished.filter((f) => f.roads?.length).map((f) => ({ key: f.key, roads: f.roads, owns: (x, y) => { const gx = c.x0 + c.size / 2 + x / mpp; const gy = c.y0 + c.size / 2 - y / mpp; return gx >= f.core[0] && gx <= f.core[2] && gy >= f.core[1] && gy <= f.core[3]; }, dx: f.off.x - off.x, dy: f.off.y - off.y }))) : null;
+        signal?.throwIfAborted?.();
+        onProgress({ chunk: k + 1, of: chunks.length, step: 'export' });
+        res = await inChunk(c, k, 'exporting it', () => exportChunk(td, L.chunkCenter(c), {
+          ...options, levelName: chunkLevel, previewTitle: options.levelName || levelName, groundAsModels: true,
+          groundShape: { size: c.size, runs: c.runs },
+          chunkCore: [c.core[0] - c.x0, c.core[1] - c.y0, c.core[2] - c.x0, c.core[3] - c.y0],
+          seamBlend, seamRoads, keepFinalHeights: true,
+        }));
+      } finally {
+        revokeTerrainTextureUrls(td);
+      }
+    }
     // (the merge sets every chunk at its own height from this: without it a chunk would sit hundreds of metres off)
     if (!Number.isFinite(Number(res?.finalMinHeight))) throw new Error(`Chunk ${c.key} (${k + 1} of ${chunks.length}): the export gave no lowest height for it; the chunks cannot be set at their heights.`);
     // (each chunk's report into the level as it is done, under reports/, and only a line of it kept: holding every
@@ -127,7 +137,7 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
     const bytes = typeof res.blob?.arrayBuffer === 'function' ? await res.blob.arrayBuffer() : res.blob;
     await merger.add({ zip: await JSZip.loadAsync(bytes), key: c.key, levelName: chunkLevel, offsetM: L.chunkOffsetM(c), minHeight: res.finalMinHeight });
     times.push({ key: c.key, ms: Date.now() - t0 });
-    say(`chunk ${c.key} (${k + 1}/${chunks.length}): ${((Date.now() - t0) / 1000).toFixed(1)} s${seamBlend ? ', seam blended toward finished neighbours' : ''}`);
+    say(`chunk ${c.key} (${k + 1}/${chunks.length}): ${((Date.now() - t0) / 1000).toFixed(1)} s${blended ? ', seam blended toward finished neighbours' : ''}`);
   }
   signal?.throwIfAborted?.();
   onProgress({ step: 'merge' });
