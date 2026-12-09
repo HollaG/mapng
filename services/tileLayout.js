@@ -19,6 +19,17 @@ export const MAX_TILES = 64;   // (a pasted code or saved project with more is c
 /** A fresh layout: one tile. */
 export const singleTile = () => [{ dx: 0, dy: 0 }];
 
+/** The editor's auto-grid preference, including values saved by an older session. */
+export function cleanTileGrid(grid) {
+  const side = (n) => Number.isInteger(n) && n >= 1 && n <= MAX_TILES ? n : 2;
+  return { enabled: grid?.enabled === true, rows: side(grid?.rows), columns: side(grid?.columns) };
+}
+
+/** Row-major offsets in tile units, starting at tile 1 and moving south after each row. */
+export function tileGridOffsets(count, columns) {
+  return Array.from({ length: count }, (_, i) => ({ dx: i % columns, dy: 0 - Math.floor(i / columns) }));
+}
+
 const isPow2 = (n) => n > 0 && (n & (n - 1)) === 0;
 
 /** Where a new tile goes: beside the last one, east (in "together", the first free grid spot east of it). */

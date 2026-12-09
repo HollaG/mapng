@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref, computed, shallowRef, watch } from 'vue';
-import { cleanTileAnchor } from '../services/tileLayout.js';
+import { cleanTileAnchor, cleanTileGrid } from '../services/tileLayout.js';
 import { terrainMode, setTerrainMode } from '../composables/useTerrainMode.js';
 import { emptyMask, maskHasAreas } from '../services/backgroundMask.js';
 import { sanitizePoints, POINTS_STORAGE_KEY } from '../services/spawnPoints.js';
@@ -187,6 +187,14 @@ export const useMainStore = defineStore('main', () => {
       return Array.isArray(saved) && saved.length && saved.length <= 64 && saved.every((t) => Number.isFinite(t?.dx) && Number.isFinite(t?.dy) && Math.abs(t.dx) <= 1000 && Math.abs(t.dy) <= 1000) ? saved : [{ dx: 0, dy: 0 }];
     } catch { return [{ dx: 0, dy: 0 }]; }
   })());
+  const tileGrid = ref((() => {
+    try { return cleanTileGrid(JSON.parse(localStorage.getItem('mapng_tile_grid') || 'null')); }
+    catch { return cleanTileGrid(); }
+  })());
+  function setTileGrid(grid) {
+    tileGrid.value = cleanTileGrid(grid);
+    try { localStorage.setItem('mapng_tile_grid', JSON.stringify(tileGrid.value)); } catch { /* private mode */ }
+  }
   const tilesTogether = ref(localStorage.getItem('mapng_tiles_together') !== 'false');
   // which point of the tiles stands on the location (services/tileLayout.js anchorOffsetPx): a tile's index, or
   // 'center' for the middle of them all. Tile 1 (index 0) unless chosen.
@@ -332,6 +340,7 @@ export const useMainStore = defineStore('main', () => {
     rawTerrainActive,
     setRawTerrain,
     tiles, tilesTogether, tilesSnap, tileAnchor, setTiles, setTilesTogether, setTilesSnap, setTileAnchor,
+    tileGrid, setTileGrid,
     areaMode, road, roadHalfWidthM, setAreaMode, setRoad, setRoadHalfWidthM, areaAngle, setAreaAngle
   };
 });
