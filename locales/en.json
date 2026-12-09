@@ -2059,6 +2059,7 @@
     "osmBusy": "OpenStreetMap mirrors are busy; retrying shortly",
     "osmOverture": "OpenStreetMap servers are unavailable; using Overture Maps data (release {release})",
     "osmTiles": "Reading OpenStreetMap data from MapNG tiles",
+    "osmChunks": "Reading OpenStreetMap data from the chunks",
     "osmFile": "Reading OpenStreetMap data from your file {name}",
     "osmFileShare": "Reading OpenStreetMap data from your file {name} (it covers {p}% of this area)",
     "overtureAdd": "Adding missing buildings and heights from Overture Maps",

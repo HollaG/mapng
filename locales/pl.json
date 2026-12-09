@@ -2059,6 +2059,7 @@
     "osmBusy": "Serwery lustrzane OpenStreetMap są zajęte; za chwilę kolejna próba",
     "osmOverture": "Serwery OpenStreetMap są niedostępne; używane są dane Overture Maps (wydanie {release})",
     "osmTiles": "Odczyt danych OpenStreetMap z kafli MapNG",
+    "osmChunks": "Odczyt danych OpenStreetMap z części",
     "osmFile": "Odczyt danych OpenStreetMap z twojego pliku {name}",
     "osmFileShare": "Odczyt danych OpenStreetMap z twojego pliku {name} (obejmuje {p}% tego obszaru)",
     "overtureAdd": "Dodawanie brakujących budynków i wysokości z Overture Maps",

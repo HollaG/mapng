@@ -2059,6 +2059,7 @@
     "osmBusy": "Die OpenStreetMap-Spiegel sind ausgelastet; gleich folgt ein neuer Versuch",
     "osmOverture": "Die OpenStreetMap-Server sind nicht erreichbar; es werden Daten von Overture Maps verwendet (Ausgabe {release})",
     "osmTiles": "OpenStreetMap-Daten werden aus MapNG-Kacheln gelesen",
+    "osmChunks": "OpenStreetMap-Daten aus den Teilen lesen",
     "osmFile": "OpenStreetMap-Daten werden aus deiner Datei {name} gelesen",
     "osmFileShare": "OpenStreetMap-Daten werden aus deiner Datei {name} gelesen (sie deckt {p} % dieses Gebiets ab)",
     "overtureAdd": "Fehlende Gebäude und Höhen werden aus Overture Maps ergänzt",

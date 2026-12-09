@@ -2059,6 +2059,7 @@
     "osmBusy": "Зеркала OpenStreetMap заняты; скоро повторная попытка",
     "osmOverture": "Серверы OpenStreetMap недоступны; используются данные Overture Maps (выпуск {release})",
     "osmTiles": "Чтение данных OpenStreetMap из тайлов MapNG",
+    "osmChunks": "Чтение данных OpenStreetMap из частей",
     "osmFile": "Чтение данных OpenStreetMap из вашего файла {name}",
     "osmFileShare": "Чтение данных OpenStreetMap из вашего файла {name} (он покрывает {p}% этой области)",
     "overtureAdd": "Добавление недостающих зданий и высот из Overture Maps",

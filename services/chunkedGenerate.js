@@ -10,6 +10,7 @@ import { chunkLayout, levelLattice, CHUNK_PX, OVERLAP_PX } from './chunkLayout.j
 import { shapeRows } from './batchShape.js';
 import { exportChunked } from './chunkedExport.js';
 import { revokeTerrainTextureUrls, textureKindOf } from './textureOnDemand.js';
+import { overviewCollector } from './overviewFromChunks.js';
 
 export const OVERVIEW_MAX_SIDE = 4096;
 // a shape is chunked when its power-of-two square would pass this (one grid up to here, as before)
@@ -47,16 +48,24 @@ export async function generateChunked({ fetch, center, W, H, mpp, footprint, gen
   log(`Chunked Generate: a ${W} x ${H} footprint grid at ${mpp} m/px, ${chunks.length} chunk(s) of ${size} px (overlap ${overlap}); overview ${ov.width} x ${ov.height} at ${mpp * f} m/px.`);
   // the chunks' data first (into the cache), then the overview
   const { footprint: _fp, ...baseOptions } = generationOptions;
+  // (the overview's map data comes from the chunks as they are made, services/overviewFromChunks.js: the overview
+  // no longer fetches and shapes the whole footprint's map data at full detail)
+  const collect = overviewCollector({ center, W, H, mpp, overviewMpp: mpp * f });
   for (let k = 0; k < chunks.length; k++) {
     const c = chunks[k];
     onStatus({ chunk: k + 1, of: chunks.length });
     const t0 = Date.now();
     const terrain = await fetch(L.chunkCenter(c), c.size, { ...baseOptions, ...chunkTextures(null), processingMetersPerPixel: mpp, targetBounds: L.chunkBounds(c), footprint: { runs: c.runs }, chunkPrefetch: true });
     revokeTerrainTextureUrls(terrain);
-    log(`chunk ${c.key} (${k + 1}/${chunks.length}): data fetched and cached in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    collect.add(c, terrain?.osmFeatures);
+    log(`chunk ${c.key} (${k + 1}/${chunks.length}): data fetched and cached in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${terrain?.osmFeatures?.length || 0} map feature(s) read for the overview`);
   }
+  const { features: overviewFeatures, stats } = collect.result();
+  log(`overview map data from the chunks: ${stats.features} feature(s) counted once each (${Object.entries(stats.byType).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([t, n]) => `${t} ${n}`).join(', ')}), ${stats.drawn} kept to draw (tunnels, main roads, railways, water, coast and areas of ${2 * mpp * f} m or more, simplified to ${mpp * f / 2} m)`);
   onStatus({ overview: true });
-  const td = await fetch(center, { width: ov.width, height: ov.height }, { ...baseOptions, processingMetersPerPixel: mpp * f, footprint: { runs: ov.runs } });
+  const td = await fetch(center, { width: ov.width, height: ov.height }, { ...baseOptions, processingMetersPerPixel: mpp * f, footprint: { runs: ov.runs }, presetOsmFeatures: overviewFeatures });
+  // (the export panel's counts: the overview draws a thinned set, these count every feature the chunks hold)
+  td.overviewStats = stats;
   td.chunked = {
     center: { lat: center.lat, lng: center.lng }, W, H, mpp, size, overlap,
     footprint: { runs: shapeRows(footprint, H, W).flatMap((l, y) => (l || []).map(([p, q]) => [y, p, q])) },

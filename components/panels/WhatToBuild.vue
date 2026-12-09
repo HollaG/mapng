@@ -202,6 +202,9 @@ const props = defineProps({
   advanced: { type: Boolean, default: false },
   hasOsmData: { type: Boolean, default: false },
   osmFeatures: { type: Array, default: () => [] },
+  // (a chunked level: the tag counts every chunk made, services/overviewFromChunks.js; the overview's own features
+  // are a thinned set for drawing, so they are not counted here)
+  tagCounts: { type: Object, default: null },
   treeKindsOff: { type: Array, default: () => [] },
   treeSwaps: { type: Array, default: () => [] },
   treeModelsOff: { type: Array, default: () => [] },
@@ -300,7 +303,12 @@ const areaRegion = computed(() => {
 });
 const itemModels = computed(() => {
   const all = assetModels.value; if (!all) return {};
-  const present = tagsPresent(toRaw(props.osmFeatures));
+  const drawn = tagsPresent(toRaw(props.osmFeatures));
+  // (a chunked level: a tag the chunks counted is present, though its features are not drawn in the overview)
+  const counted = new Set(Object.values(props.tagCounts || {}).flat().map((x) => x.tag));
+  const countedKeys = new Set([...counted].map((tag) => tag.slice(0, tag.indexOf('='))));
+  const countedHas = (tag) => (tag.endsWith('=*') ? countedKeys.has(tag.slice(0, -2)) : counted.has(tag));
+  const present = props.tagCounts ? (tag) => countedHas(tag) || drawn(tag) : drawn;
   return Object.fromEntries(Object.entries(all).map(([id, list]) => [id, modelsInUse(list, present, areaRegion.value)]));
 });
 // (Expand all / Collapse all: every group; collapsing closes the tag lists under them too)
@@ -309,7 +317,7 @@ const activePreset = computed(() => (props.advanced ? advancedPreset.value : bas
 const pickPreset = (p) => { if (props.advanced) applyPreset(p); else basicPreset.value = p; };
 
 // (counts of the OSM tags each feature covers, in this area)
-const tagCounts = computed(() => osmTagCounts(props.osmFeatures));
+const tagCounts = computed(() => props.tagCounts || osmTagCounts(props.osmFeatures));
 const groups = computed(() => {
   const off = new Set(advancedOff.value);
   const left = new Set(excludeTags.value);

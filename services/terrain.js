@@ -2068,6 +2068,10 @@ export const fetchTerrainData = async (
     tiles = null,
     // road mode: the stretch and its width (App.vue): kept with the map as given
     road = null,
+    // a chunked level's overview (services/chunkedGenerate.js): its map data, already fetched and shaped by the
+    // chunks and thinned for the previews (services/overviewFromChunks.js). Used as given: nothing is fetched,
+    // no widths are measured again
+    presetOsmFeatures = null,
   } = generationOptions || {};
   // the grid: `resolution` pixels a side, or { width, height } for a rectangle (a footprint's bounding box: tiles in
   // step 1, refs/output/tiles-plan.md). Sizes that follow the grid take its long side.
@@ -2595,7 +2599,12 @@ export const fetchTerrainData = async (
   // 7. Fetch OSM Data
   let osmFeatures = [];
   let osmRequestInfo = null;
-  if (includeOSM) {
+  if (includeOSM && Array.isArray(presetOsmFeatures)) {
+    osmFeatures = presetOsmFeatures;
+    onProgress?.('Reading OpenStreetMap data from the chunks...');
+    console.log(`[OSM] the overview's map data comes from its chunks: ${osmFeatures.length} feature(s) as given (nothing fetched, widths kept as the chunks measured them).`);
+    osmRequestInfo = { ...getOSMQueryParameters(finalBounds), endpointUsed: 'chunks', startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), elementCount: osmFeatures.length };
+  } else if (includeOSM) {
     signal?.throwIfAborted();
     onProgress?.(`${fetchWord()} OpenStreetMap data...`);
     osmFeatures = shapeRoads(await fetchOSMData(finalBounds, {

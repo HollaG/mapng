@@ -1,6 +1,6 @@
 # MapNG open items
 
-Last reviewed: 2026-12-05 (dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC)
+Last reviewed: 2026-12-09 (dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
 
 The short "now" board: current work, what waits on someone, and checks owed on shipped work. The other tracking
 files: `refs/output/backlog.md` holds everything wanted later, by area; `refs/output/releases.md` what shipped;
@@ -68,6 +68,26 @@ is where each item's full text, numbers and file names now live.
   mapng.com).
 - Mods folder: only the user's levels (verona_way, pacetti_road, RC2K packs); no test levels.
 - No dev servers or background jobs left running.
+
+## Now: a chunked level's overview built from its chunks (2026-12-09, branch release/enhance-map)
+
+- **Source:** the user's 49.152 km Singapore export (1.436, 103.786; 3 x 3 tiles of 8192 px at 2 m/px, 196 chunks), run
+  in a cloud container (15.7 GB RAM) on 2026-12-09. All 196 chunks of Generate ran at 1-2 GB; the overview step
+  after them was killed by the kernel at ~13 GB RSS, so Export never started.
+- **Measured:** the overview step alone (scratch/overview-mem/before.png; probe in the session's scratchpad): 1,778,279
+  map features (650,822 buildings, 640,050 trees and woods, 355,477 roads), JS heap to 4.7 GB at the map data,
+  355,503 roads smoothed into the 12 m/px preview, 11 minutes painting textures, 11.4 GB peak, 16.8 min in all.
+- **Decision (user, 2026-12-09):** build the overview's map data from the chunks (Option 2), not skip the previews.
+  To be copied to refs/output/decisions.md (not in the cloud checkout).
+- **Done (on release/enhance-map):** services/overviewFromChunks.js collects from each chunk as it is generated:
+  exact counts (by type, map points, What to build tag counts; each feature once, by the core that holds its
+  anchor) and a thinned set to draw (tunnels at full detail, main roads, railways and coast cut at the core and
+  simplified to half an overview pixel, water and land use areas two overview pixels or more). The overview's
+  Generate takes that set as `presetOsmFeatures` (services/terrain.js): nothing fetched again. The export panel
+  and What to build read `overviewStats` where the overview has it. Tests: tests/overviewFromChunks.test.mjs.
+- **Owed:** the after measurement and the full 49 km Generate and Export again (in progress in the cloud session);
+  the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and
+  the What to build counts in the app.
 
 ## Now: nightly planet updates and the dead man's switch (2026-12-04)
 

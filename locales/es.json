@@ -2059,6 +2059,7 @@
     "osmBusy": "Los espejos de OpenStreetMap están ocupados; se reintenta en breve",
     "osmOverture": "Los servidores de OpenStreetMap no están disponibles; se usan datos de Overture Maps (versión {release})",
     "osmTiles": "Leyendo datos de OpenStreetMap de las teselas de MapNG",
+    "osmChunks": "Leyendo los datos de OpenStreetMap de los trozos",
     "osmFile": "Leyendo datos de OpenStreetMap de tu archivo {name}",
     "osmFileShare": "Leyendo datos de OpenStreetMap de tu archivo {name} (cubre el {p} % de esta zona)",
     "overtureAdd": "Añadiendo edificios y alturas que faltan desde Overture Maps",

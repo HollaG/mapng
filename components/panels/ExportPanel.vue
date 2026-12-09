@@ -1,7 +1,7 @@
 <template>
   <div v-if="terrainData && !isGenerating" class="space-y-3">
     <!-- Missing OSM Warning / Action -->
-    <div v-if="!terrainData.osmFeatures || terrainData.osmFeatures.length === 0" class="bg-blue-50 dark:bg-blue-900/20 p-2 rounded border border-blue-100 dark:border-blue-800 flex items-center justify-between">
+    <div v-if="!hasOsmData" class="bg-blue-50 dark:bg-blue-900/20 p-2 rounded border border-blue-100 dark:border-blue-800 flex items-center justify-between">
       <div class="text-micro text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
         <Trees :size="12" />
         <span>{{ t('exportPanel.osmMissing') }}</span>
@@ -74,6 +74,7 @@
             :advanced="advancedMode"
             :has-osm-data="hasOsmData"
             :osm-features="osmFeaturesRaw"
+            :tag-counts="terrainData.overviewStats?.tagCounts || null"
             v-model:tree-kinds-off="beamNGTreeKindsOff"
             v-model:tree-swaps="beamNGTreeSwaps"
             v-model:tree-models-off="beamNGTreeModelsOff"
@@ -811,12 +812,14 @@ const exportSteps = computed(() => EXPORT_STEP_GROUPS.map((g) => ({
 // downloads' expected seconds in front of the exporter's estimate for this map.
 const waitingPhaseWeights = (td) => {
   const features = Array.isArray(td?.osmFeatures) ? td.osmFeatures : [];
-  const count = (type) => features.reduce((n, f) => n + (f?.type === type ? 1 : 0), 0);
+  // (a chunked level's overview draws a thinned set: its counts come with it, services/overviewFromChunks.js)
+  const stats = td?.overviewStats || null;
+  const count = (type) => (stats ? Number(stats.byType?.[type]) || 0 : features.reduce((n, f) => n + (f?.type === type ? 1 : 0), 0));
   const o = exportDataOptions.value;
   const size = Math.max(Number(td?.width) || 0, Number(td?.height) || 0);
   const px = (size / 4096) ** 2;
   const downloads = (o.includeBackdrop ? 4 + 15 * px : 0) + (o.lidarDecks && o.includeBridges ? 3 : 0) + (o.buildingTextures && o.buildingTextures !== 'off' ? 5 : 0);
-  return { downloads: Math.max(1, downloads), ...exportPhaseWeights({ size, osmFeatureCount: features.length, roadCount: o.roadType === 'none' ? 0 : count('road'), buildingCount: o.includeBuildings ? count('building') : 0, includeBackdrop: o.includeBackdrop }) };
+  return { downloads: Math.max(1, downloads), ...exportPhaseWeights({ size, osmFeatureCount: stats ? Number(stats.features) || 0 : features.length, roadCount: o.roadType === 'none' ? 0 : count('road'), buildingCount: o.includeBuildings ? count('building') : 0, includeBackdrop: o.includeBackdrop }) };
 };
 const beamNGElapsedMs = ref(0);
 const formatStepDuration = (ms) => {
@@ -1024,9 +1027,12 @@ const beamNGSuggestedLevelName = ref('');
 const beamNGLevelNameTouched = ref(false);
 if (pendingLevelName) { beamNGLevelName.value = pendingLevelName; beamNGLevelNameTouched.value = true; }
 let beamNGLevelNameRequestId = 0;
-const hasOsmData = computed(() => Array.isArray(props.terrainData?.osmFeatures) && props.terrainData.osmFeatures.length > 0);
+// (a chunked level's overview: what the chunks counted, services/overviewFromChunks.js; it draws a thinned set)
+const overviewStats = computed(() => props.terrainData?.overviewStats || null);
+const hasOsmData = computed(() => (overviewStats.value ? Number(overviewStats.value.features) > 0 : Array.isArray(props.terrainData?.osmFeatures) && props.terrainData.osmFeatures.length > 0));
 // (how heavy the level will be: shown before exporting, services/levelWeight.js)
 const buildingFootprints = computed(() => {
+  if (overviewStats.value) return Number(overviewStats.value.byType?.building) || 0;
   const features = props.terrainData?.osmFeatures;
   if (!Array.isArray(features)) return 0;
   let n = 0;
@@ -1047,7 +1053,7 @@ if (desktopApp?.onUsage) {
   const stopMemory = desktopApp.onUsage((u) => { if (u?.memTotal && u.memTotal !== machineMemory.value) machineMemory.value = u.memTotal; });
   onUnmounted(() => stopMemory?.());
 }
-const mapPoints = computed(() => countMapPoints(props.terrainData?.osmFeatures));
+const mapPoints = computed(() => (overviewStats.value ? Number(overviewStats.value.mapPoints) || 0 : countMapPoints(props.terrainData?.osmFeatures)));
 const memoryNeed = computed(() => {
   if (!desktopApp || !machineMemory.value || !props.terrainData?.width) return null;
   const { gb } = estimateExportMemory({
@@ -1064,7 +1070,9 @@ const memoryNeed = computed(() => {
 const WEB_HEAVY_ROADS = 15000;
 const webHeavy = computed(() => {
   if (desktopApp || !hasOsmData.value || !built('roadSurfaces')) return null;
-  let roads = 0; for (const f of props.terrainData?.osmFeatures || []) if (f?.type === 'road') roads++;
+  let roads = 0;
+  if (overviewStats.value) roads = Number(overviewStats.value.byType?.road) || 0;
+  else for (const f of props.terrainData?.osmFeatures || []) if (f?.type === 'road') roads++;
   return roads >= WEB_HEAVY_ROADS ? { roads } : null;
 });
 // (only a square terrain whose side is no power of two is cut to its middle: a rectangle, tiles, a road and a level
@@ -2393,6 +2401,8 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
       maxHeight: td?.maxHeight,
       hasBounds: !!td?.bounds,
       osmFeatureCount: Array.isArray(td?.osmFeatures) ? td.osmFeatures.length : null,
+      // (a chunked level: the overview draws a thinned set; the chunks counted every feature)
+      overviewFeatureCount: td?.overviewStats ? td.overviewStats.features : null,
     });
 
     let effectiveBaseTexture = beamNGBaseTexture.value;
