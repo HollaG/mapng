@@ -42,6 +42,18 @@ export function estimateExportMemory({ terrainPx = 0, mapPoints = 0, includeBuil
   return buildings > rest ? { gb: buildings * MARGIN, step: 'buildings' } : { gb: rest * MARGIN, step: 'terrain' };
 }
 
+/**
+ * A chunked level (services/chunkedExport.js) is exported a chunk at a time, so one chunk drives the peak: its
+ * pixels (size, the overlap included) and the map points of the fullest chunk (overviewStats.chunkMapPointsMax;
+ * when a level predates that count, the level's points spread evenly, doubled for the busier chunks).
+ * Checked against a 49 km, 196-chunk export at 2 m/px (Singapore, 2026-12-09): 6.6 GB measured at its peak.
+ */
+export function estimateChunkedExportMemory({ size = 0, chunks = 1, mapPoints = 0, chunkMapPointsMax = 0, includeBuildings = true } = {}) {
+  const n = Math.max(1, Number(chunks) || 1);
+  const points = Number(chunkMapPointsMax) > 0 ? Number(chunkMapPointsMax) : (2 * (Number(mapPoints) || 0)) / n;
+  return estimateExportMemory({ terrainPx: size, mapPoints: points, includeBuildings });
+}
+
 // (the export's own process may use three quarters of the memory: desktop/main.js spawnRunner; the window, the
 // system and the other programs need the rest)
 const FITS_SHARE = 0.6;

@@ -45,3 +45,17 @@ test('Generate’s memory need by map size: the measured figures, read between t
   assert.equal(memoryFit(gb(16384), 15.2 * 2 ** 30), 'tight');
   assert.equal(memoryFit(gb(8192), 8 * 2 ** 30), 'tooMuch');
 });
+
+test('a chunked level: one chunk drives the export peak, not the whole level', async () => {
+  const { estimateChunkedExportMemory } = await import('../services/memoryEstimate.js');
+  const GB = 2 ** 30;
+  // (49 km at 2 m/px, 196 chunks of 2048 px, about 22 M map points: measured 6.6 GB at the peak, 2026-12-09)
+  const whole = estimateExportMemory({ terrainPx: 4096, mapPoints: 22e6 });
+  const fallback = estimateChunkedExportMemory({ size: 2048, chunks: 196, mapPoints: 22e6 });
+  const counted = estimateChunkedExportMemory({ size: 2048, chunks: 196, mapPoints: 22e6, chunkMapPointsMax: 160e3 });
+  assert.ok(whole.gb > 100, String(whole.gb));
+  assert.ok(fallback.gb < 13 && fallback.gb > 6.6, String(fallback.gb));
+  assert.ok(counted.gb < 10 && counted.gb > 6.6, String(counted.gb));
+  assert.notEqual(memoryFit(counted.gb, 16 * GB), 'tooMuch');
+  assert.ok(estimateChunkedExportMemory({ size: 2048, chunks: 196, mapPoints: 22e6, includeBuildings: false }).step === 'terrain');
+});

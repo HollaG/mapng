@@ -91,6 +91,9 @@ test('tag counts summed over the chunks', () => {
   const { stats } = c.result();
   const benches = Object.values(stats.tagCounts).flat().find((x) => x.tag === 'amenity=bench');
   assert.equal(benches?.count, 2);
+  // (the fullest chunk's points, its overlap included: what one chunk's export reads)
+  assert.equal(stats.mapPoints, 2);
+  assert.equal(stats.chunkMapPointsMax, 2);
 });
 
 test('Generate: the overview gets the chunks\' thinned map data and their counts', async () => {

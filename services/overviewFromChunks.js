@@ -109,7 +109,8 @@ export function simplifyLine(g, tolM) {
 
 /**
  * The collector for one chunked level: add(chunk, osmFeatures) after each chunk's Generate, then result():
- * { features (the thinned set), stats: { features, byType, mapPoints, tagCounts, drawn, chunks } }.
+ * { features (the thinned set), stats: { features, byType, mapPoints, chunkMapPointsMax, tagCounts, drawn, chunks } }.
+ * chunkMapPointsMax: the most map points any one chunk held (its overlap included): what one chunk's export reads.
  * chunk: chunkLayout's { key, core: [cx0, cy0, cx1, cy1] } on the level's global grid (W x H at mpp).
  */
 export function overviewCollector({ center, W, H, mpp, overviewMpp }) {
@@ -118,7 +119,7 @@ export function overviewCollector({ center, W, H, mpp, overviewMpp }) {
   const tolM = (Number(overviewMpp) || mpp) / 2;
   const minAreaM = MIN_AREA_PX * (Number(overviewMpp) || mpp);
   const kept = [];
-  const byType = {}; let count = 0; let mapPoints = 0; let chunks = 0;
+  const byType = {}; let count = 0; let mapPoints = 0; let chunks = 0; let chunkMapPointsMax = 0;
   const tagCounts = {};   // item id -> Map(tag -> count)
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const anchorOf = (f) => {
@@ -137,8 +138,10 @@ export function overviewCollector({ center, W, H, mpp, overviewMpp }) {
       // level's own outer edges belong to the chunks along them)
       const owns = ({ lat, lng }) => lat <= core.north && (lat > core.south || cy1 >= H) && lng >= core.west && (lng < core.east || cx1 >= W);
       const counted = [];
+      let chunkPoints = 0;
       for (const f of features || []) {
         const g = f?.geometry; if (!Array.isArray(g) || !g.length) continue;
+        chunkPoints += g.length;
         const mine = owns(anchorOf(f));
         if (mine) { counted.push(f); count++; byType[f.type] = (byType[f.type] || 0) + 1; mapPoints += g.length; }
         const how = overviewKeep(f, minAreaM);
@@ -156,11 +159,12 @@ export function overviewCollector({ center, W, H, mpp, overviewMpp }) {
         const m = (tagCounts[id] ||= new Map());
         for (const { tag, count: n } of list) m.set(tag, (m.get(tag) || 0) + n);
       }
+      chunkMapPointsMax = Math.max(chunkMapPointsMax, chunkPoints);
     },
     result() {
       const tags = {};
       for (const [id, m] of Object.entries(tagCounts)) tags[id] = [...m.entries()].sort((a, b) => b[1] - a[1]).map(([tag, n]) => ({ tag, count: n }));
-      return { features: kept, stats: { features: count, byType, mapPoints, tagCounts: tags, drawn: kept.length, chunks } };
+      return { features: kept, stats: { features: count, byType, mapPoints, chunkMapPointsMax, tagCounts: tags, drawn: kept.length, chunks } };
     },
   };
 }

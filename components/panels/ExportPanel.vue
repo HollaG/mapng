@@ -688,7 +688,7 @@ import { markJobStart, markJobEnd } from '../../services/sessionGuard.js';
 import { heavyJobRunning } from '../../services/heavyJob.js';
 import { reportUsage, useUsageStats } from '../../composables/useUsageStats.js';
 import { estimateLevelWeight } from '../../services/levelWeight.js';
-import { countMapPoints, estimateExportMemory, memoryFit } from '../../services/memoryEstimate.js';
+import { countMapPoints, estimateChunkedExportMemory, estimateExportMemory, memoryFit } from '../../services/memoryEstimate.js';
 import { sanitizeTreeKindsOff, sanitizeTreeModelsOff, sanitizeTreeSwaps } from '../../services/beamngTrees.js';
 import { squareCropNotice } from '../../services/squareCrop.js';
 import { hasShape } from '../../services/batchShape.js';
@@ -1056,11 +1056,21 @@ if (desktopApp?.onUsage) {
 const mapPoints = computed(() => (overviewStats.value ? Number(overviewStats.value.mapPoints) || 0 : countMapPoints(props.terrainData?.osmFeatures)));
 const memoryNeed = computed(() => {
   if (!desktopApp || !machineMemory.value || !props.terrainData?.width) return null;
-  const { gb } = estimateExportMemory({
-    terrainPx: Number(props.terrainData.width) || 0,
-    mapPoints: hasOsmData.value ? mapPoints.value : 0,
-    includeBuildings: hasOsmData.value && built('buildings'),
-  });
+  const includeBuildings = hasOsmData.value && built('buildings');
+  const ch = props.terrainData.chunked;
+  // (a chunked level is exported a chunk at a time: one chunk drives the peak)
+  const { gb } = ch
+    ? estimateChunkedExportMemory({
+      size: Number(ch.size) || 0, chunks: ch.chunks,
+      mapPoints: hasOsmData.value ? mapPoints.value : 0,
+      chunkMapPointsMax: hasOsmData.value ? Number(overviewStats.value?.chunkMapPointsMax) || 0 : 0,
+      includeBuildings,
+    })
+    : estimateExportMemory({
+      terrainPx: Number(props.terrainData.width) || 0,
+      mapPoints: hasOsmData.value ? mapPoints.value : 0,
+      includeBuildings,
+    });
   const fit = memoryFit(gb, machineMemory.value);
   return fit ? { fit, gb: Math.ceil(gb), total: Math.round(machineMemory.value / 2 ** 30) } : null;
 });

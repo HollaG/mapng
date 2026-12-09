@@ -85,8 +85,14 @@ is where each item's full text, numbers and file names now live.
   simplified to half an overview pixel, water and land use areas two overview pixels or more). The overview's
   Generate takes that set as `presetOsmFeatures` (services/terrain.js): nothing fetched again. The export panel
   and What to build read `overviewStats` where the overview has it. Tests: tests/overviewFromChunks.test.mjs.
-- **Owed:** the after measurement and the full 49 km Generate and Export again (in progress in the cloud session);
-  the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and
+- **Measured after (2026-12-09):** the 49 km Generate's overview step 3.5 min and 7.6 GB at its peak (was 16.8 min,
+  9.2 GB alone; killed at ~13 GB in the app); the 196 chunks before it about 2 GB. Plot:
+  scratch/overview-mem/after.png (plot_gen2.py). The export held 5.5-6.6 GB through chunk 20 (it was then killed
+  by the container's memory limit while the test suite ran beside it).
+- **Export memory estimate for chunked levels:** it priced the whole level as one export (226 GB for this one);
+  now one chunk's pixels and the fullest chunk's map points (overviewStats.chunkMapPointsMax), via
+  estimateChunkedExportMemory (services/memoryEstimate.js).
+- **Owed:** the full 49 km Export again (in progress in the cloud session); the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and
   the What to build counts in the app.
 
 ## Now: nightly planet updates and the dead man's switch (2026-12-04)
