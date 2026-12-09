@@ -1,6 +1,9 @@
 // services/tileLayout.js: tiles in step 1 as one grid.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createPinia, setActivePinia } from 'pinia';
+import { useMainStore } from '../stores/mainStore.js';
+import { useTiles } from '../composables/useTiles.js';
 import { singleTile, nextTileSpot, placeTile, layoutGrid } from '../services/tileLayout.js';
 
 test('one tile is the square of today, on a TerrainBlock', () => {
@@ -129,4 +132,76 @@ test('the anchor: a tile or the centre stands on the location, and the tiles sta
   }
   // pointAt is offsetOf's inverse
   const o = f0.offsetOf(there); assert.ok(Math.abs(o.x - at.x * mpp) < 1e-6 && Math.abs(o.y - at.y * mpp) < 1e-6);
+});
+
+function tileEditor(t) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const values = new Map([['mapng_center', '{"lat":1.35,"lng":103.8}']]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => values.set(key, String(value)),
+      removeItem: (key) => values.delete(key),
+    },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else delete globalThis.localStorage;
+  });
+  setActivePinia(createPinia());
+  return { store: useMainStore(), editor: useTiles(8192, 1) };
+}
+
+test('enabling the grid and adding tiles arrange them west to east, then north to south', (t) => {
+  const { store, editor } = tileEditor(t);
+  editor.addTile();
+  editor.addTile();
+  assert.deepEqual(store.tiles[2], { dx: 2, dy: 0 });
+  editor.setAutoGrid({ enabled: true });
+  assert.deepEqual(store.tiles[2], { dx: 0, dy: -1 });
+  editor.addTile();
+  assert.deepEqual(store.tiles[3], { dx: 1, dy: -1 });
+  assert.equal(editor.full.value, true);
+  editor.addTile();
+  assert.equal(store.tiles.length, 4);
+});
+
+test('manual edits stay in place until the next enabled grid arrangement', (t) => {
+  const { store, editor } = tileEditor(t);
+  editor.setAutoGrid({ enabled: true, rows: 2, columns: 3 });
+  editor.addTile();
+  editor.moveTile(1, { x: 0, y: 8192 });
+  assert.deepEqual(store.tiles[1], { dx: 0, dy: 1 });
+
+  setActivePinia(createPinia());
+  const reopened = useMainStore();
+  assert.deepEqual(reopened.tileGrid, { enabled: true, rows: 2, columns: 3 });
+  assert.deepEqual(reopened.tiles[1], { dx: 0, dy: 1 });
+
+  editor.addTile();
+  assert.deepEqual(store.tiles[1], { dx: 1, dy: 0 });
+  editor.moveTile(2, { x: 8192, y: 8192 });
+  editor.setAutoGrid({ rows: 3 });
+  assert.deepEqual(store.tiles[2], { dx: 2, dy: 0 });
+
+  editor.moveTile(2, { x: 8192, y: 8192 });
+  editor.removeTile(1);
+  editor.setAutoGrid({ enabled: false });
+  assert.deepEqual(store.tiles[1], { dx: 1, dy: 1 });
+});
+
+test('fill creates a 4 by 4 grid and shrinking keeps every existing tile', (t) => {
+  const { store, editor } = tileEditor(t);
+  editor.setAutoGrid({ enabled: true, rows: 4, columns: 4 });
+  editor.fillGrid();
+  assert.equal(store.tiles.length, 16);
+  assert.equal(editor.grid.value.width, 32768);
+  assert.equal(editor.grid.value.height, 32768);
+  editor.setAutoGrid({ rows: 2, columns: 2 });
+  assert.equal(store.tiles.length, 16);
+  assert.deepEqual(store.tiles[15], { dx: 1, dy: -7 });
+  editor.setAutoGrid({ rows: 64, columns: 64 });
+  editor.fillGrid();
+  assert.equal(store.tiles.length, 64);
 });

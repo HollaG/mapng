@@ -1,8 +1,8 @@
 // Tiles in step 1 for the app: the store's layout (in tiles) at the current tile size, its grid (services/tileLayout.js)
 // and the actions. resolution: the tile's side in pixels (a ref or getter); mpp: metres per pixel (a ref or getter).
 import { computed, unref } from 'vue';
-import { useMainStore } from '../stores/mainStore';
-import { layoutGrid, nextTileSpot, placeTile, tilesFrame, anchorOffsetPx, cleanTileAnchor, MAX_TILES } from '../services/tileLayout.js';
+import { useMainStore } from '../stores/mainStore.js';
+import { layoutGrid, nextTileSpot, placeTile, tilesFrame, anchorOffsetPx, cleanTileAnchor, cleanTileGrid, tileGridOffsets, MAX_TILES } from '../services/tileLayout.js';
 
 const val = (v) => (typeof v === 'function' ? v() : unref(v));
 
@@ -34,11 +34,27 @@ export function useTiles(resolution, mpp) {
   }
   /** Another anchor, one click: a tile's index or 'center'. */
   function setAnchor(a) { if (!store.boxLocked) commit(store.tiles.slice(), a); }
-  /** No more than MAX_TILES: a share code and a saved level carry that many (more were cut off there, silently). */
-  const full = computed(() => store.tiles.length >= MAX_TILES);
+  const gridCapacity = computed(() => Math.min(MAX_TILES, store.tileGrid.rows * store.tileGrid.columns));
+  /** No more than MAX_TILES: share codes and saved levels carry that many. */
+  const full = computed(() => store.tiles.length >= (store.tileGrid.enabled ? gridCapacity.value : MAX_TILES));
+
+  function setAutoGrid(patch) {
+    const old = store.tileGrid;
+    const next = cleanTileGrid({ ...old, ...patch });
+    if (next.enabled === old.enabled && next.rows === old.rows && next.columns === old.columns) return;
+    store.setTileGrid(next);
+    // If the grid shrinks, keep existing tiles in subsequent rows.
+    if (next.enabled) commit(tileGridOffsets(store.tiles.length, next.columns));
+  }
+
   function addTile() {
     if (full.value) return;
-    commit([...store.tiles, ...toTiles([nextTileSpot(tilesPx.value, R.value)])]);
+    if (store.tileGrid.enabled) commit(tileGridOffsets(store.tiles.length + 1, store.tileGrid.columns));
+    else commit([...store.tiles, ...toTiles([nextTileSpot(tilesPx.value, R.value)])]);
+  }
+
+  function fillGrid() {
+    if (store.tileGrid.enabled && !full.value) commit(tileGridOffsets(gridCapacity.value, store.tileGrid.columns));
   }
   /**
    * Together or free. Turned on, every tile is put on the grid (its nearest free spot, in order), so tiles placed
@@ -71,5 +87,5 @@ export function useTiles(resolution, mpp) {
   }
   /** Each tile's centre offset in metres from the map's centre (x east, y north), for drawing. */
   const tileOffsetsM = computed(() => tilesPx.value.map((t) => ({ x: t.dx * M.value, y: t.dy * M.value })));
-  return { R, tilesPx, tileOffsetsM, multi, grid, full, addTile, removeTile, clearTiles, moveTile, setTogether, setAnchor };
+  return { R, tilesPx, tileOffsetsM, multi, grid, gridCapacity, full, setAutoGrid, addTile, fillGrid, removeTile, clearTiles, moveTile, setTogether, setAnchor };
 }

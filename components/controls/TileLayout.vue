@@ -8,7 +8,30 @@
         <Plus :size="12" class="mr-0.5" />{{ t('tiles.add') }}
       </BaseButton>
     </div>
-    <p v-if="!multi" class="text-micro text-gray-500 dark:text-gray-400">{{ t('tiles.oneHint') }}</p>
+    <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+      <input type="checkbox" :class="CHECKBOX" data-testid="tile-auto-grid"
+        :checked="store.tileGrid.enabled" :disabled="disabled" @change="setAutoGrid({ enabled: $event.target.checked })" />
+      <span>{{ t('tiles.autoGrid') }}</span>
+    </label>
+    <div v-if="store.tileGrid.enabled" class="space-y-1.5">
+      <div class="flex flex-wrap items-end gap-2">
+        <label v-for="side in ['rows', 'columns']" :key="side" class="flex min-w-0 flex-col gap-1 text-xs text-gray-700 dark:text-gray-300">
+          {{ t(`tiles.grid_${side}`) }}
+          <input type="number" min="1" :max="MAX_TILES" step="1" :value="store.tileGrid[side]" :disabled="disabled"
+            :data-testid="`tile-grid-${side}`"
+            class="w-16 rounded border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-900 focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+            @change="setGridDimension(side, $event.target)" />
+        </label>
+        <BaseButton size="sm" variant="secondary" data-testid="tile-fill-grid" :disabled="disabled || full" @click="fillGrid">
+          {{ t('tiles.fillGrid') }}
+        </BaseButton>
+      </div>
+      <p class="text-micro text-gray-500 dark:text-gray-400">{{ t('tiles.gridCapacity', { n: gridCapacity }) }}</p>
+      <p v-if="store.tiles.length > gridCapacity" class="text-micro text-amber-700 dark:text-amber-300" role="status">
+        {{ t('tiles.gridOverflow') }}
+      </p>
+    </div>
+    <p v-if="!multi && !store.tileGrid.enabled" class="text-micro text-gray-500 dark:text-gray-400">{{ t('tiles.oneHint') }}</p>
 
     <template v-if="multi">
       <div class="grid grid-cols-2 gap-1.5" role="radiogroup" :aria-label="t('tiles.arrange')">
@@ -68,9 +91,10 @@ import { useI18n } from 'vue-i18n';
 import { Plus, X, AlertTriangle, Layers, Anchor } from 'lucide-vue-next';
 import BaseButton from '../base/BaseButton.vue';
 import BaseSwitch from '../base/BaseSwitch.vue';
+import { CHECKBOX } from '../base/controlStyles.js';
 import { useMainStore } from '../../stores/mainStore';
 import { useTiles } from '../../composables/useTiles.js';
-import { WEB_MAX_SIDE } from '../../services/tileLayout.js';
+import { MAX_TILES, WEB_MAX_SIDE } from '../../services/tileLayout.js';
 import { desktopApp } from '../../services/platform/desktop.js';
 
 const props = defineProps({
@@ -81,7 +105,11 @@ const props = defineProps({
 const { t } = useI18n();
 const store = useMainStore();
 const isDesktop = !!desktopApp;
-const { multi, grid, full, addTile, removeTile, clearTiles, setTogether, setAnchor } = useTiles(() => props.resolution, () => props.metersPerPixel);
+const { multi, grid, gridCapacity, full, setAutoGrid, addTile, fillGrid, removeTile, clearTiles, setTogether, setAnchor } = useTiles(() => props.resolution, () => props.metersPerPixel);
+function setGridDimension(side, input) {
+  if (input.value && input.validity.valid) setAutoGrid({ [side]: input.valueAsNumber });
+  input.value = store.tileGrid[side];
+}
 const capArgs = computed(() => {
   const m = Number(props.metersPerPixel) > 0 ? Number(props.metersPerPixel) : 1;
   return { km2: Math.round((grid.value?.areaPx || 0) * m * m / 1e6), maxKm2: Math.round(WEB_MAX_SIDE * WEB_MAX_SIDE * m * m / 1e6) };
