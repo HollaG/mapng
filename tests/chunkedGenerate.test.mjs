@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveObjectURL } from 'node:buffer';
 import JSZip from 'jszip';
-import { needsChunks, scaleFootprint, generateChunked, paddedSide } from '../services/chunkedGenerate.js';
-import { exportChunked } from '../services/chunkedExport.js';
+import { needsChunks, scaleFootprint, generateChunked, exportChunkedLevel, paddedSide } from '../services/chunkedGenerate.js';
+import { chunkLayout } from '../services/chunkLayout.js';
+import { exportChunked, seamBlendFor } from '../services/chunkedExport.js';
 
 test('chunked only past the one-grid cap', () => {
   assert.equal(paddedSide(12425, 18544), 32768);
@@ -22,6 +23,13 @@ test('Generate: every chunk fetched (cached), then the overview, which carries w
   const chunkCalls = calls.filter((c) => c.o.targetBounds);
   assert.ok(chunkCalls.length >= 4); assert.ok(chunkCalls.every((c) => c.o.targetBounds && c.size === 1024));
   assert.equal(calls.at(-1).o.targetBounds, undefined);
+  for (const { o } of chunkCalls) {
+    assert.equal(o.generateOSMTextureAsset, false);
+    assert.equal(o.generateHybridTextureAsset, false);
+    assert.equal(o.generateGameTextureAsset, false);
+  }
+  assert.equal(calls.at(-1).o.generateGameTextureAsset, undefined);
+
   assert.equal(td.chunked.W, 3000); assert.equal(td.chunked.size, 1024); assert.ok(td.chunked.footprint.runs.length === 1000);
 });
 
@@ -94,4 +102,37 @@ test('export releases chunk textures on failure and cancellation', async (t) => 
     }), cancelled ? { name: 'AbortError' } : /texture export failed/);
     for (const url of Object.values(terrain)) assert.equal(resolveObjectURL(url), undefined);
   }
+});
+
+test('chunk export paints the chosen texture, including the legacy painted alias', async () => {
+  for (const [baseTexture, expected] of [
+    [undefined, [false, true, false]], ['painted', [false, true, false]], ['game', [false, false, true]],
+    ['osm', [true, false, false]], ['satellite', [false, false, false]], ['none', [false, false, false]],
+  ]) {
+    await exportChunkedLevel({
+      JSZip, chunked: twoChunks, options: { levelName: 'scene', baseTexture },
+      fetch: async (_center, _size, o) => {
+        assert.deepEqual([o.generateOSMTextureAsset, o.generateHybridTextureAsset, o.generateGameTextureAsset], expected);
+        return {};
+      },
+      exportLevel: async () => ({ entries: new JSZip(), finalMinHeight: 0, finalHeights: new Float32Array(64) }),
+    });
+  }
+});
+
+test('height strips reproduce full neighbour grids at irregular and four-way seams', async () => {
+  const layout = { W: 28, H: 22, size: 8, overlap: 4, footprint: [[0, 0, 28, 6], [5, 4, 16, 18]] };
+  const chunks = chunkLayout(layout.footprint, layout.W, layout.H, layout);
+  const finished = [];
+  await exportChunked({
+    ...layout, JSZip, mpp: 1, center: twoChunks.center, levelName: 'seams',
+    generateChunk: async (c) => c,
+    exportChunk: async (chunk, _center, { seamBlend }) => {
+      assert.equal(chunk.key, chunks[finished.length].key);
+      assert.deepEqual(seamBlend, seamBlendFor(chunk, finished));
+      const heights = Float32Array.from({ length: 64 }, (_, i) => i * 0.137 + finished.length);
+      finished.push({ ...chunk, heights });
+      return { entries: new JSZip(), finalMinHeight: 0, finalHeights: heights };
+    },
+  });
 });

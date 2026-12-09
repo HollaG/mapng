@@ -19,7 +19,7 @@ export const OVERLAP_PX = 256;
  * runs the footprint within the whole chunk in its own pixels ([[y, x0, x1]...]). footprint: rects or { runs } on a
  * W x H global grid.
  */
-export function chunkLayout(footprint, W, H, { size = CHUNK_PX, overlap = OVERLAP_PX } = {}) {
+export function chunkLayout(footprint, W, H, { size = CHUNK_PX, overlap = OVERLAP_PX, deferRuns = false } = {}) {
   const rows = shapeRows(footprint, H, W);
   const S = size - overlap; const half = overlap / 2;
   // the grid of chunks: chunk (a, b) at (a S - half, b S - half), so its core [a S, (a + 1) S) starts at 0
@@ -35,12 +35,18 @@ export function chunkLayout(footprint, W, H, { size = CHUNK_PX, overlap = OVERLA
       if (!area) continue;
       const x0 = cx0 - half; const y0 = cy0 - half;
       // the footprint in the whole chunk, in its own pixels
-      const runs = [];
-      for (let y = Math.max(0, y0); y < Math.min(H, y0 + size); y++) {
-        const l = rows[y]; if (!l) continue;
-        for (const [p, q] of l) { const s = Math.max(p, x0); const e = Math.min(q, x0 + size); if (e > s) runs.push([y - y0, s - x0, e - x0]); }
-      }
-      out.push({ key: `${a}_${b}`, a, b, x0, y0, size, core: [cx0, cy0, cx1, cy1], area, runs });
+      const readRuns = () => {
+        const runs = [];
+        for (let y = Math.max(0, y0); y < Math.min(H, y0 + size); y++) {
+          const l = rows[y]; if (!l) continue;
+          for (const [p, q] of l) { const s = Math.max(p, x0); const e = Math.min(q, x0 + size); if (e > s) runs.push([y - y0, s - x0, e - x0]); }
+        }
+        return runs;
+      };
+      const chunk = { key: `${a}_${b}`, a, b, x0, y0, size, core: [cx0, cy0, cx1, cy1], area };
+      if (deferRuns) Object.defineProperty(chunk, 'runs', { enumerable: true, get: readRuns });
+      else chunk.runs = readRuns();
+      out.push(chunk);
     }
   }
   return out;

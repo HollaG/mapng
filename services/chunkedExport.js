@@ -4,7 +4,7 @@
 // chunks' views of the same overlap), then merged into one level (services/chunkMerge.js).
 import { chunkLayout, levelLattice, CHUNK_PX, OVERLAP_PX } from './chunkLayout.js';
 import { createChunkMerger } from './chunkMerge.js';
-import { seamRoadLookup } from './chunkSeamRoads.js';
+import { seamRoadLookup, seamRoadsForFuture } from './chunkSeamRoads.js';
 import { revokeTerrainTextureUrls } from './textureOnDemand.js';
 
 export const SEAM_EASE_PX = 64;
@@ -31,32 +31,53 @@ export function seamBlendFor(chunk, finished, ease = SEAM_EASE_PX) {
   }
   if (!near.length) return null;
   const target = new Float32Array(N * N).fill(NaN); const weight = new Float32Array(N * N);
-  const sum = new Float64Array(N * N); const wsum = new Float64Array(N * N);
-  for (const f of near) {
-    const [cx0, cy0, cx1, cy1] = f.core;
-    // (only the neighbour's footprint holds surveyed ground: outside it Generate only fills)
-    const rows = f.runs ? runsByRow(f.runs, f.size) : null;
-    const inFoot = (lx, ly) => { if (!rows) return true; const l = rows[ly]; if (!l) return false; for (const [p, q] of l) if (lx >= p && lx < q) return true; return false; };
-    for (let r = 0; r < N; r++) {
-      const gy = chunk.y0 + r; if (gy < f.y0 || gy >= f.y0 + f.size) continue;
-      for (let c = 0; c < N; c++) {
-        const gx = chunk.x0 + c; if (gx < f.x0 || gx >= f.x0 + f.size) continue;
-        // (Chebyshev distance to the neighbour's core)
-        const d = Math.max(cx0 - gx, gx - (cx1 - 1), cy0 - gy, gy - (cy1 - 1), 0);
-        // (the shared edge's own points (d <= 1) are both chunks': exactly the neighbour's)
-        const w = Math.max(0, 1 - Math.max(0, d - 1) / ease); if (!(w > 0)) continue;
-        if (!inFoot(gx - f.x0, gy - f.y0)) continue;
-        const h = f.heights[(gy - f.y0) * f.size + (gx - f.x0)]; if (!Number.isFinite(h)) continue;
-        // (where several finished chunks reach a point, the one nearest its own kept part counts for most, and at
-        // its kept part's edge for all: an even mix let a neighbour's margin copy pull the ground off the keeper's
-        // at a corner of four chunks, 0.6 to 2 m)
-        const share = w / (1 - w + 1e-4);
-        const k = r * N + c; sum[k] += h * share; wsum[k] += share; if (w > weight[k]) weight[k] = w;
+  // Only one row's accumulators are live. Visit neighbours in the original order
+  // so overlapping corners use the same floating-point sums.
+  const sum = new Float64Array(N); const wsum = new Float64Array(N);
+  const neighbours = near.map((f) => ({
+    f, rows: f.runs ? runsByRow(f.runs, f.size) : null,
+    x0: Math.max(0, f.x0 - chunk.x0), x1: Math.min(N, f.x0 + f.size - chunk.x0),
+  }));
+  for (let r = 0; r < N; r++) {
+    const gy = chunk.y0 + r;
+    sum.fill(0); wsum.fill(0);
+    let first = N; let last = 0;
+    for (const { f, rows, x0, x1 } of neighbours) {
+      const ly = gy - f.y0;
+      if (ly < 0 || ly >= f.size) continue;
+      const spans = rows ? rows[ly] : [[0, f.size]];
+      if (!spans) continue;
+      const [cx0, cy0, cx1, cy1] = f.core;
+      for (const [p, q] of spans) {
+        const start = Math.max(x0, p + f.x0 - chunk.x0);
+        const end = Math.min(x1, q + f.x0 - chunk.x0);
+        first = Math.min(first, start); last = Math.max(last, end);
+        for (let c = start; c < end; c++) {
+          const gx = chunk.x0 + c;
+          const d = Math.max(cx0 - gx, gx - (cx1 - 1), cy0 - gy, gy - (cy1 - 1), 0);
+          const w = Math.max(0, 1 - Math.max(0, d - 1) / ease);
+          if (!(w > 0)) continue;
+          const lx = gx - f.x0;
+          const h = f.heightAt ? f.heightAt(lx, ly) : f.heights[ly * f.size + lx];
+          if (!Number.isFinite(h)) continue;
+          const share = w / (1 - w + 1e-4);
+          sum[c] += h * share; wsum[c] += share;
+          const k = r * N + c;
+          if (w > weight[k]) weight[k] = w;
+        }
       }
     }
+    for (let c = first; c < last; c++) if (wsum[c] > 0) target[r * N + c] = sum[c] / wsum[c];
   }
-  for (let k = 0; k < N * N; k++) if (wsum[k] > 0) target[k] = sum[k] / wsum[k];
   return { target, weight };
+}
+
+function seamHeightReader(heights, size, overlap) {
+  const stride = size - overlap;
+  const east = new Float32Array(stride * overlap);
+  for (let y = 0; y < stride; y++) east.set(heights.subarray(y * size + stride, (y + 1) * size), y * overlap);
+  const south = heights.slice(stride * size);
+  return (x, y) => y >= stride ? south[(y - stride) * size + x] : x >= stride ? east[y * overlap + x - stride] : NaN;
 }
 
 // One line of a chunk's report for the level's own: its heights, time and any warning it gave.
@@ -75,10 +96,21 @@ export function chunkReportLine(text) {
  * cache: the export never downloads); exportChunk(terrainData, center, options) -> the export's result (blob,
  * finalHeights, finalMinHeight); options: the export's options for every chunk.
  */
-export async function exportChunked({ JSZip, footprint, W, H, center, mpp, levelName, generateChunk, exportChunk, options = {}, size = CHUNK_PX, overlap = OVERLAP_PX, levelInfo = null, onProgress = () => {}, log = () => {}, signal = null, sink = null }) {
+export async function exportChunked({ JSZip, footprint, W, H, center, mpp, levelName, generateChunk, exportChunk, options = {}, size = CHUNK_PX, overlap = OVERLAP_PX, levelInfo = null, onProgress = () => {}, log = () => {}, signal = null, sink = null, scratch = null, onMemoryStage = () => {} }) {
   const L = levelLattice(center, mpp, W, H);
-  const chunks = chunkLayout(footprint, W, H, { size, overlap });
+  const chunks = chunkLayout(footprint, W, H, { size, overlap, deferRuns: true });
   log(`${chunks.length} chunk(s) of ${size} px (overlap ${overlap}) over a ${W} x ${H} footprint grid`);
+  const order = new Map(chunks.map((c, index) => [c.key, index]));
+  const reach = Math.ceil(size / (size - overlap)) - 1;
+  function lastHeightUse(c, index) {
+    let last = index;
+    for (let b = c.b; b <= c.b + reach; b++) {
+      for (let a = c.a - reach; a <= c.a + reach; a++) {
+        last = Math.max(last, order.get(`${a}_${b}`) ?? index);
+      }
+    }
+    return last;
+  }
   const finished = []; const times = []; const reports = []; const lines = [];
   const say = (m) => { lines.push(m); log(m); };
   // (each chunk goes into the level as soon as it is exported, and its zip is let go: services/chunkMerge.js
@@ -87,7 +119,7 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
   const own = sink ? null : new JSZip();
   const out = sink || { put: (p, d) => { own.file(p, d); }, has: (p) => !!own.file(p) };
   const bounds = { north: L.latOf(0), south: L.latOf(H), west: L.lngOf(0), east: L.lngOf(W) };
-  const merger = createChunkMerger(out, levelName, { log: say, bounds, levelInfo, sizeM: [W * mpp, H * mpp] });
+  const merger = createChunkMerger(out, levelName, { log: say, bounds, levelInfo, sizeM: [W * mpp, H * mpp], scratch });
   // (a failure says which chunk it was in, and at which step: one of many, each minutes long)
   const inChunk = async (c, k, what, run) => {
     try { return await run(); } catch (e) {
@@ -96,8 +128,10 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
     }
   };
   for (let k = 0; k < chunks.length; k++) {
-    const c = chunks[k]; const t0 = Date.now();
+    const c = { ...chunks[k] }; const t0 = Date.now();
     signal?.throwIfAborted?.();
+    const stage = (step) => onMemoryStage({ chunk: k + 1, of: chunks.length, step });
+    stage('generate-start');
     onProgress({ chunk: k + 1, of: chunks.length, step: 'generate' });
     const off = L.chunkOffsetM(c);
     const chunkLevel = `${levelName}_c${c.key}`;
@@ -105,12 +139,14 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
     let res;
     {
       const td = await inChunk(c, k, 'generating it from the cache', () => generateChunk(c, { bounds: L.chunkBounds(c), center: L.chunkCenter(c) }));
+      stage('generate-end');
       try {
-        const seamBlend = seamBlendFor(c, finished);
+        const seamBlend = seamBlendFor(c, finished.filter((f) => f.heightAt));
         blended = !!seamBlend;
         // (the finished chunks' solved road heights, in this chunk's own metres: held in the seam's band)
-        const seamRoads = seamBlend && options.seamRoadPins !== false ? seamRoadLookup(finished.filter((f) => f.roads?.length).map((f) => ({ key: f.key, roads: f.roads, owns: (x, y) => { const gx = c.x0 + c.size / 2 + x / mpp; const gy = c.y0 + c.size / 2 - y / mpp; return gx >= f.core[0] && gx <= f.core[2] && gy >= f.core[1] && gy <= f.core[3]; }, dx: f.off.x - off.x, dy: f.off.y - off.y }))) : null;
+        const seamRoads = seamBlend && options.seamRoadPins !== false ? seamRoadLookup(finished.filter((f) => f.roads?.length).map((f) => ({ key: f.key, roads: f.roads, owns: (x, y) => { const gx = c.x0 + c.size / 2 + x / mpp; const gy = c.y0 + c.size / 2 - y / mpp; return gx >= f.core[0] && gx <= f.core[2] && gy >= f.core[1] && gy <= f.core[3]; }, dx: f.off.x - off.x, dy: f.off.y - off.y })), undefined, c.size * mpp / 2) : null;
         signal?.throwIfAborted?.();
+        stage('export-start');
         onProgress({ chunk: k + 1, of: chunks.length, step: 'export' });
         res = await inChunk(c, k, 'exporting it', () => exportChunk(td, L.chunkCenter(c), {
           ...options, levelName: chunkLevel, previewTitle: options.levelName || levelName, groundAsModels: true,
@@ -122,6 +158,7 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
         revokeTerrainTextureUrls(td);
       }
     }
+    stage('export-end');
     // (the merge sets every chunk at its own height from this: without it a chunk would sit hundreds of metres off)
     if (!Number.isFinite(Number(res?.finalMinHeight))) throw new Error(`Chunk ${c.key} (${k + 1} of ${chunks.length}): the export gave no lowest height for it; the chunks cannot be set at their heights.`);
     // (each chunk's report into the level as it is done, under reports/, and only a line of it kept: holding every
@@ -130,18 +167,36 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
       await out.put(`levels/${levelName}/reports/chunk_${c.key}.md`, res.report);
       reports.push({ key: c.key, line: chunkReportLine(res.report) });
     }
-    finished.push({ key: c.key, x0: c.x0, y0: c.y0, size: c.size, core: c.core, runs: c.runs, heights: res.finalHeights, roads: res.finalRoads || [], off });
-    // (a finished chunk's heights are needed only while a later chunk can still touch it: rows two chunks back drop)
-    for (let i = finished.length - 1; i >= 0; i--) if (finished[i].y0 + finished[i].size < c.y0 - overlap) finished.splice(i, 1);
+    const last = lastHeightUse(c, k);
+    if (last > k || res.finalRoads?.length) {
+      finished.push({
+        key: c.key, x0: c.x0, y0: c.y0, size: c.size, core: c.core, off, last,
+        runs: last > k ? c.runs : null,
+        heightAt: last > k ? seamHeightReader(res.finalHeights, c.size, overlap) : null,
+        roads: seamRoadsForFuture(res.finalRoads || [], c.size, overlap, mpp),
+      });
+    }
+    for (let i = finished.length - 1; i >= 0; i--) {
+      const f = finished[i];
+      if (f.last <= k) { f.heightAt = null; f.runs = null; }
+      if ((!f.heightAt && !f.roads.length) || f.y0 + f.size < c.y0 - overlap) finished.splice(i, 1);
+    }
     // (a Blob in the browser; JSZip in Node reads its bytes)
-    const bytes = typeof res.blob?.arrayBuffer === 'function' ? await res.blob.arrayBuffer() : res.blob;
-    await merger.add({ zip: await JSZip.loadAsync(bytes), key: c.key, levelName: chunkLevel, offsetM: L.chunkOffsetM(c), minHeight: res.finalMinHeight });
+    let zip = res.entries;
+    if (!zip) {
+      const bytes = typeof res.blob?.arrayBuffer === 'function' ? await res.blob.arrayBuffer() : res.blob;
+      zip = await JSZip.loadAsync(bytes);
+    }
+    await merger.add({ zip, key: c.key, levelName: chunkLevel, offsetM: L.chunkOffsetM(c), minHeight: res.finalMinHeight });
+    stage('merge-chunk-end');
     times.push({ key: c.key, ms: Date.now() - t0 });
     say(`chunk ${c.key} (${k + 1}/${chunks.length}): ${((Date.now() - t0) / 1000).toFixed(1)} s${blended ? ', seam blended toward finished neighbours' : ''}`);
   }
   signal?.throwIfAborted?.();
   onProgress({ step: 'merge' });
+  onMemoryStage({ step: 'merge-start' });
   await merger.finish();
+  onMemoryStage({ step: 'merge-end' });
   // The level's own report: what the level is, how it was put together (the lines above), then every chunk's report.
   // (The merged zip used to hold the first chunk's report as if it were the level's.)
   const report = [

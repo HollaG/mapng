@@ -23,12 +23,12 @@ const U32_MAX = 0xffffffff;
 const STORED_EXT = /\.(png|jpe?g|zip|gz|webp|ogg|mp3|mp4)$/i;
 
 let crcTable = null;
-function crc32(bytes) {
+export function crc32(bytes, previous = 0) {
   if (!crcTable) {
     crcTable = new Uint32Array(256);
     for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c >>> 0; }
   }
-  let c = 0xffffffff;
+  let c = previous ^ 0xffffffff;
   for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
@@ -67,35 +67,43 @@ export function createZipStreamWriter(sink, { compress = true } = {}) {
 
   async function addNow(name, data) {
     const raw = typeof data === 'string' ? enc.encode(data) : data instanceof Uint8Array ? data : new Uint8Array(data);
-    const nameBytes = enc.encode(name);
     const crc = crc32(raw);
     let method = 0; let body = raw;
     if (compress && raw.length > 64 && !STORED_EXT.test(name)) {
       const d = await deflateRaw(raw);
       if (d.length < raw.length) { method = 8; body = d; }
     }
-    const big = raw.length >= U32_MAX || body.length >= U32_MAX;
+    await addPreparedNow(name, { crc, method, size: raw.length, comp: body.length, blocks: [body] });
+  }
+
+  async function addPreparedNow(name, { crc, method, size, comp, blocks }) {
+    const nameBytes = enc.encode(name);
+    const big = size >= U32_MAX || comp >= U32_MAX;
     const at = offset;
     // local header (ZIP64 extra with both sizes when either does not fit)
-    const extra = big ? fields(20).u16(0x0001).u16(16).u64(raw.length).u64(body.length).buf : new Uint8Array(0);
+    const extra = big ? fields(20).u16(0x0001).u16(16).u64(size).u64(comp).buf : new Uint8Array(0);
     const head = fields(30 + nameBytes.length + extra.length)
       .u32(SIG_LOCAL).u16(big ? 45 : 20).u16(0x0800).u16(method).u16(DOS_TIME).u16(DOS_DATE)
-      .u32(crc).u32(big ? U32_MAX : body.length).u32(big ? U32_MAX : raw.length)
+      .u32(crc).u32(big ? U32_MAX : comp).u32(big ? U32_MAX : size)
       .u16(nameBytes.length).u16(extra.length).bytes(nameBytes).bytes(extra).buf;
     await write(head);
-    await write(body);
-    entries.push({ nameBytes, crc, method, size: raw.length, comp: body.length, at });
+    for await (const block of blocks) await write(block);
+    if (offset - at - head.length !== comp) throw new Error(`ZIP entry size changed: ${name}`);
+    entries.push({ nameBytes, crc, method, size, comp, at });
+  }
+
+  function enqueue(name, add) {
+    if (names.has(name)) return chain;
+    names.add(name);
+    chain = chain.then(add);
+    return chain;
   }
 
   return {
     has: (name) => names.has(name),
-    /** Add one file; adds run in the order they are called. */
-    add(name, data) {
-      if (names.has(name)) return chain;
-      names.add(name);
-      chain = chain.then(() => addNow(name, data));
-      return chain;
-    },
+    add: (name, data) => enqueue(name, () => addNow(name, data)),
+    // A staged entry has its CRC and sizes before its local header is written.
+    addPrepared: (name, entry) => enqueue(name, () => addPreparedNow(name, entry)),
     /** The central directory and the end records (ZIP64 ones when needed). */
     async finish() {
       await chain;

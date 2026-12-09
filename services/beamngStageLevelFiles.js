@@ -1102,14 +1102,16 @@ export async function exportCompress(ex) {
   // (options.zipSink { write(chunk) }: the caller's own file, written as it
   // comes; the desktop app's export runner. The result then has no blob.)
   let zipBlob = null; let zipDelivery;
-  if (options.zipSink) {
+  if (options.returnLevelEntries) {
+    zipDelivery = 'entries';
+  } else if (options.zipSink) {
     await streamZipToWritable(zip, options.zipSink, onZipPercent);
     zipDelivery = 'sink';
   } else {
     zipBlob = await generateZipToOPFS(zip, zipFilename, onZipPercent);
     zipDelivery = 'opfs-stream';
   }
-  if (!zipBlob && zipDelivery !== 'sink') {
+  if (!zipBlob && zipDelivery !== 'sink' && zipDelivery !== 'entries') {
     zipDelivery = 'in-memory';
     zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', streamFiles: true });
   }
@@ -1126,6 +1128,7 @@ export async function exportCompress(ex) {
   if (exportState.chunkZAdjust?.moves) { const m = exportState.chunkZAdjust.moves; console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Chunk: where the seam blend moved the ground by over 5 cm, ${m.ground} road node(s) and object(s) on the ground moved with it, ${m.part} near it moved in part, ${m.off} off the ground (tunnels, decks, structures) kept their heights.`); }
   console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Completed exportBeamNGLevel`);
   return {
+    ...(options.returnLevelEntries ? { entries: zip } : {}),
     blob: zipBlob, filename: `${levelName}.zip`, structureChecks, ingameProbes,
     // (a chunk: its final heights for its neighbours' seams, services/chunkedExport.js)
     ...(keepFinalHeights ? { finalHeights: Float32Array.from(exportTerrainData.heightMap), finalMinHeight: exportTerrainData.minHeight, finalRoads: decalRoads?.seamRoads || [] } : {}),

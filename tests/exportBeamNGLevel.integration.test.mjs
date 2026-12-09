@@ -836,3 +836,33 @@ test('the level export downloads nothing: map data comes from Generate and the d
     restorePolyfills();
   }
 });
+
+test('a chunk hands its generated files to the merger without assembling a temporary ZIP', async () => {
+  const { exportChunked } = await import('../services/chunkedExport.js');
+  const restore = installCanvasPolyfill();
+  try {
+    const { zip } = await exportChunked({
+      JSZip, center: { lat: 0.5, lng: 0.5 }, W: 12, H: 6, mpp: 1, size: 8, overlap: 2,
+      footprint: [[0, 0, 12, 6]], levelName: 'direct_entries',
+      generateChunk: async (_chunk, { bounds }) => ({ ...makeTerrainData(), bounds, osmFeatures: [] }),
+      options: {
+        returnLevelEntries: true, roadType: 'decal', baseTexture: 'none', pbrSource: 'none',
+        includeBuildings: false, includeBackdrop: false, includeWater: false, includeTrees: false,
+      },
+      exportChunk: async (terrain, center, options) => {
+        const result = await exportBeamNGLevel(terrain, center, options);
+        assert.equal(result.blob, null);
+        assert.ok(result.entries.file(`levels/${options.levelName}/info.json`));
+        return result;
+      },
+    });
+    const info = JSON.parse(await zip.file('levels/direct_entries/info.json').async('string'));
+    assert.deepEqual(info.size, [12, 6]);
+    assert.ok(zip.file('levels/direct_entries/art/terrains/terrain.ter'));
+    for (const tile of info.minimap) assert.ok(zip.file(`levels/direct_entries/${tile.file}`));
+    const bytes = await zip.generateAsync({ type: 'uint8array' });
+    await JSZip.loadAsync(bytes, { checkCRC32: true });
+  } finally {
+    restore();
+  }
+});

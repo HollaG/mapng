@@ -10,6 +10,7 @@
 // - ground materials renamed per chunk (each shows its own base texture).
 // Heights along the seams are evened before this, in each chunk's export (plan: "seam heights").
 
+import { createChunkSceneStaging } from './chunkSceneStaging.js';
 import { PACK_LEVEL_DIR } from './buildingTexturePack.js';
 
 const LEVEL_WIDE = new Set(['TerrainBlock', 'LevelInfo', 'ScatterSky', 'TimeOfDay', 'CloudLayer', 'SkyBox', 'Sun', 'WaterPlane', 'SpawnSphere', 'CameraBookmark', 'BeamNGWorldIconsRenderer', 'CubemapData', 'Precipitation', 'Forest', 'ForestWindEmitter', 'GroundCover', 'TerrainMaterialSet', 'SFXEmitter']);
@@ -96,7 +97,7 @@ export function mergeLevelData(data, part, dx, dy, dz, key, n) {
  * roads: [{ o (the object), chunk }]; returns { removed (objects), joins, ambiguous (ends left because more than one
  * end could be their other half) }.
  */
-export function joinSeamRoads(roads, near = 0.3, dzMax = 0.5) {
+export function joinSeamRoads(roads, near = 0.3, dzMax = 0.5, geometry = null) {
   const removed = new Set();
   // which chunk cut each end (a joined road's far end is the far piece's)
   for (const r of roads) r.ends = { first: r.chunk, last: r.chunk };
@@ -117,14 +118,21 @@ export function joinSeamRoads(roads, near = 0.3, dzMax = 0.5) {
   const join = (a, b) => {
     let A = a; let B = b;
     if (A.at === 'first' && B.at === 'last') { A = b; B = a; }
-    const na = A.at === 'last' ? A.r.o.nodes : [...A.r.o.nodes].reverse();
-    const nb = B.at === 'first' ? B.r.o.nodes : [...B.r.o.nodes].reverse();
+    const aObject = geometry ? geometry.read(A.r) : A.r.o;
+    const aNodes = aObject.nodes;
+    const bNodes = (geometry ? geometry.read(B.r) : B.r.o).nodes;
+    const na = A.at === 'last' ? aNodes : [...aNodes].reverse();
+    const nb = B.at === 'first' ? bNodes : [...bNodes].reverse();
     const endA = na[na.length - 1]; const j = endA.map((v, i) => (i < 3 ? (v + nb[0][i]) / 2 : v));
     // (A's ends after the join: its own far end, then B's far end)
     const farA = A.at === 'last' ? A.r.ends.first : A.r.ends.last; const farB = B.at === 'first' ? B.r.ends.last : B.r.ends.first;
-    A.r.o.nodes = [...na.slice(0, -1), j, ...nb.slice(1)];
+    const nodes = [...na.slice(0, -1), j, ...nb.slice(1)];
+    if (geometry) geometry.replace(A.r, aObject, nodes);
+    else {
+      A.r.o.nodes = nodes;
+      if (Array.isArray(A.r.o.position)) A.r.o.position = nodes[0].slice(0, 3);
+    }
     A.r.ends = { first: farA, last: farB };
-    if (Array.isArray(A.r.o.position)) A.r.o.position = A.r.o.nodes[0].slice(0, 3);
     removed.add(B.r.o); B.r.gone = true; joins++;
   };
   const cell = (p) => `${Math.floor(p[0] / near)},${Math.floor(p[1] / near)}`;
@@ -239,7 +247,8 @@ export function moveObject(o, dx, dy, dz, key) {
  * relative to refMinHeight (the first chunk's lowest point unless given): a whole-level shift only, which no file
  * depends on. A level built in 442 pieces held all 442 chunk zips until the merge before this (a tester's road).
  */
-export function createChunkMerger(sink, levelName, { log = () => {}, bounds = null, levelInfo = null, refMinHeight = null, sizeM = null } = {}) {
+export function createChunkMerger(sink, levelName, { log = () => {}, bounds = null, levelInfo = null, refMinHeight = null, sizeM = null, scratch = null } = {}) {
+  const staged = scratch ? createChunkSceneStaging(scratch, sink.putStream) : null;
   const put = (path, data) => sink.put(path, data);
   const gathered = new Map();   // path -> lines (items, forest) or decal instances
   const materials = new Map();  // path -> merged object
@@ -267,7 +276,13 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
           // (the level's settings for the whole level, not the first chunk's: its view distance)
           .map((o) => (o.class === 'LevelInfo' && levelInfo ? { ...o, ...levelInfo } : o));
         const path = `levels/${levelName}/${rel}`;
-        const list = gathered.get(path) || []; for (const o of lines) list.push(JSON.stringify(o)); gathered.set(path, list); objects += lines.length;
+        if (staged) staged.addItems(path, lines, isItems);
+        else {
+          const list = gathered.get(path) || [];
+          for (const o of lines) list.push(JSON.stringify(o));
+          gathered.set(path, list);
+        }
+        objects += lines.length;
         continue;
       }
       if (rel === 'info.json') {
@@ -281,15 +296,24 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       }
       if (JOINED.has(rel)) {
         const j = JSON.parse(await f.async('string'));
-        joined = mergeLevelData(joined, rel === 'city.sites.json' ? { sites: j } : rel === 'signals.json' ? { signals: j } : { probes: j }, dx, dy, dz, c.key, n);
+        const part = rel === 'city.sites.json' ? { sites: j } : rel === 'signals.json' ? { signals: j } : { probes: j };
+        joined = mergeLevelData(staged ? null : joined, part, dx, dy, dz, c.key, n);
+        if (staged) {
+          if (joined.sites) staged.addJoined('sites', joined.sites, ['zones', 'parkingSpots']);
+          staged.addJoined('signals', joined.signals, ['instances', 'controllers', 'sequences']);
+          if (joined.probes) staged.addJoined('probes', joined.probes, ['probes', 'lines']);
+          joined = null;
+        }
         continue;
       }
       if (rel === 'main.decals.json') {
         const d = JSON.parse(await f.async('string'));
+        const move = (i) => i.map((v, m) => (m === 3 ? v + dx : m === 4 ? v + dy : m === 5 ? v + dz : v));
+        if (staged) { staged.addDecals(d, move); continue; }
         const cur = gathered.get('decals') || { header: d.header, instances: {} };
         for (const [k, list] of Object.entries(d.instances || {})) {
           const into = cur.instances[k] || (cur.instances[k] = []);
-          for (const i of list) into.push(i.map((v, m) => (m === 3 ? v + dx : m === 4 ? v + dy : m === 5 ? v + dz : v)));
+          for (const i of list) into.push(move(i));
         }
         gathered.set('decals', cur); continue;
       }
@@ -299,7 +323,9 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
         const shared = rel.startsWith('map_assets/official_assets/') || rel === 'art/forest/managedItemData.json';
         const path = shared ? `levels/${levelName}/${rel}` : `levels/${levelName}/chunks/${c.key}/${rel}`;
         const obj = JSON.parse(rewritePaths(await f.async('string'), c.levelName, levelName, c.key));
-        materials.set(path, { ...(materials.get(path) || {}), ...obj }); continue;
+        if (shared) materials.set(path, { ...(materials.get(path) || {}), ...obj });
+        else await put(path, JSON.stringify(obj, null, 2));
+        continue;
       }
       // the game's bundled models, and the texture pack's files (every chunk carries the sets it uses: the same
       // files, and a level of many chunks held a copy in each): once, at the level root
@@ -339,6 +365,15 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       await put(`levels/${levelName}/info.json`, JSON.stringify(out, null, 2));
       log(`map view: ${minimap.length} picture tile(s), one per chunk, each at its own place${Array.isArray(sizeM) ? `; level size ${sizeM.map((v) => Math.round(v)).join(' x ')} m` : ''}`);
     }
+    if (staged) {
+      const sites = await staged.writeJoined(`levels/${levelName}/city.sites.json`, 'sites', (meta) => { meta.dir = `/levels/${levelName}/`; }, { parkingSpots: SITES_MAX_SPOTS });
+      if (sites) log(`sites: ${sites.zones} zone(s), ${Math.min(sites.parkingSpots, SITES_MAX_SPOTS)} parking spot(s)`);
+      const signals = await staged.writeJoined(`levels/${levelName}/signals.json`, 'signals', () => {});
+      if (signals) log(`signals: ${signals.instances} instance(s), ${signals.controllers} controller(s), ${signals.sequences} sequence(s)`);
+      await staged.writeJoined(`levels/${levelName}/mapng_probes.json`, 'probes', (meta) => {
+        if (bounds) meta.geo = { ...(meta.geo || {}), bounds, worldSize: meta.geo?.worldSize };
+      });
+    }
     if (joined?.sites) {
       const s = joined.sites; const all = s.parkingSpots.length; s.parkingSpots = capSpots(s.parkingSpots);
       s.dir = `/levels/${levelName}/`;
@@ -358,18 +393,19 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
     // each line that names it, so a level of six chunks loaded its roads 6 x 6 x 4 times over (135,468 DecalRoads for
     // 965, eight minutes for a 768 x 512 m level; seen in game 2026-11-23). The first line is kept.
     {
-      const dropped = dedupeGroups(gathered);
+      const dropped = staged ? staged.droppedGroups() : dedupeGroups(gathered);
       log(`groups: ${dropped ? `${dropped} repeated group line(s) removed (each folder is listed once, or the game loads it once per line)` : 'no group is listed twice'}`);
     }
     // roads cut at the seams joined back into one each (the game's road graph then runs across)
     {
-      const roads = [];
+      const roads = staged ? staged.roads() : [];
       for (const [path, lines] of gathered) {
         if (path === 'decals' || !path.endsWith('items.level.json')) continue;
         lines.forEach((l, i) => { if (l.includes('"DecalRoad"')) { const o = JSON.parse(l); if (Array.isArray(o.nodes) && o.nodes.length >= 2) roads.push({ o, chunk: String(o.name).split('_c').at(-1), path, i }); } });
       }
-      const { removed, joins, ambiguous, stepped, worstStep, steps } = joinSeamRoads(roads);
-      for (const r of roads) { const list = gathered.get(r.path); list[r.i] = removed.has(r.o) ? null : JSON.stringify(r.o); }
+      const { removed, joins, ambiguous, stepped, worstStep, steps } = joinSeamRoads(roads, undefined, undefined, staged?.roadGeometry);
+      if (staged) await staged.writeScene(levelName, removed);
+      else for (const r of roads) { const list = gathered.get(r.path); list[r.i] = removed.has(r.o) ? null : JSON.stringify(r.o); }
       for (const [path, lines] of gathered) if (path !== 'decals') gathered.set(path, lines.filter((l) => l !== null));
       log(`roads: ${roads.length} road piece(s) looked at; ${joins} pair(s) cut at a seam joined back into one road${ambiguous ? `; ${ambiguous} end(s) left as built, where more than two pieces meet (a junction on a seam)` : ''}; ${stepped ? `${stepped} pair(s) of ends at one place and NOT at one height (over 0.5 m, the worst ${worstStep.toFixed(2)} m): a step in the road at a seam` : 'no two ends at one place stand at different heights'}`);
       for (const st of steps.slice(0, 12)) log(`roads: step of ${st.dz.toFixed(2)} m at (${st.x.toFixed(0)}, ${st.y.toFixed(0)}) between ${st.a} and ${st.b}`);

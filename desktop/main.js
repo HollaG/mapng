@@ -311,7 +311,7 @@ const linkedFiles = new Map();   // jobId → names linked from a generated terr
 const spawnNode = (argsOf, { execArgv = [], ...options }) => spawn(NODE, argsOf(execArgv), { ...options, serialization: 'json', windowsHide: true });
 
 /** A runner script in the bundled Node, its output logged to export.log in dir. */
-function spawnRunner(script, dir) {
+function spawnRunner(script, dir, outputDir = null) {
   // (three quarters of the machine's memory for the JS heap)
   const heapMB = Math.max(4096, Math.floor(os.totalmem() / 2 ** 20 * 0.75));
   // (started with spawn and a message channel, which is what fork does underneath: Electron refuses fork()
@@ -360,6 +360,15 @@ function spawnRunner(script, dir) {
   child.stdout.pipe(logFile, { end: false });
   child.stderr.pipe(logFile, { end: false });
   child.on('exit', () => logFile.end());
+  // The runner also cleans up on normal exits. A hard cancel or OOM can skip its finally block.
+  if (outputDir) child.on('exit', () => {
+    const paths = [path.join(dir, 'chunk-staging')];
+    if (child.pid) paths.push(path.join(outputDir, `.mapng-${child.pid}.zip.partial`));
+    for (const file of paths) {
+      try { fs.rmSync(file, { recursive: file === paths[0], force: true }); }
+      catch (error) { console.warn('Could not clean up export staging:', error.message); }
+    }
+  });
   // The job's description held the user's keys (GPXZ, their own Overpass server) for the runner to
   // use. Once the runner has ended they are taken out: the folder is kept for its log, and is the
   // one Help > Logs opens, the one a user zips up to show a problem.
@@ -617,7 +626,7 @@ ipcMain.handle('job:run', async (event, jobId, job) => {
   // (saveProject gets this job too: its sources say which export downloads to keep)
   const fullJob = { ...job, outputDir, sources, stepCacheDir: STEP_CACHE() };
   fs.writeFileSync(path.join(dir, 'job.json'), JSON.stringify(fullJob));
-  const child = spawnRunner(RUNNER, dir);
+  const child = spawnRunner(RUNNER, dir, outputDir);
   running.set(jobId, child);
   try {
     return await new Promise((resolve, reject) => {
@@ -1290,7 +1299,7 @@ async function rebuildLevel(sender, zipName, levelName, personal = {}) {
     // (the step cache too: Update twice on one version reuses what didn't change)
     const job = { center: generate.center, terrainData: terrain, options, outputDir: outDir, sources: exportSources, stepCacheDir: STEP_CACHE() };
     fs.writeFileSync(path.join(jobDir, 'job.json'), JSON.stringify(job));
-    const exp = spawnRunner(RUNNER, jobDir);
+    const exp = spawnRunner(RUNNER, jobDir, outDir);
     state.children.add(exp);
     running.set(jobId, exp);
     progress('export', 'Building the level…');

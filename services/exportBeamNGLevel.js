@@ -101,15 +101,21 @@ async function exportChunkedFromOverview(overview, center, options) {
   // level that MapNG's own level list could not read)
   const memory = options.zipSink ? null : memorySink();
   const writer = createZipStreamWriter(options.zipSink || memory);
+  const scratch = options.chunkScratch || null;
   const { chunks, report } = await exportChunkedLevel({
-    sink: { put: (p, d) => writer.add(p, d), has: (p) => writer.has(p) },
+    scratch,
+    sink: {
+      put: (p, d) => writer.add(p, d),
+      has: (p) => writer.has(p),
+      ...(scratch ? { putStream: (p, parts) => scratch.writeEntry(writer, p, parts) } : {}),
+    },
     signal: options.signal || null,
     JSZip, chunked: ch, fetch,
     exportLevel: (td, cc, opts) => exportBeamNGLevel(td, cc, opts),
     // (the view distance from the whole level's width, not a chunk's)
     levelInfo: { visibleDistance: viewDistanceMeters(options.viewDistance, Math.max(ch.W, ch.H) * ch.mpp) },
     // (each chunk's own steps stay in the log; the progress shows the chunk being made)
-    options: { ...options, levelName, levelTunnels, zipSink: undefined, stepCache: null, onProgress: undefined },
+    options: { ...options, levelName, levelTunnels, zipSink: undefined, chunkScratch: undefined, returnLevelEntries: !!scratch, stepCache: null, onProgress: undefined },
     // (the lines the window shows: translated there by services/statusLines.js, statusLines.chunkGenerating / chunkExporting / chunksMerging)
     // (the progress card draws its bar from the phase, the taskbar from pct: both are sent. Without a phase the card
     // stood at 0 % for 70 minutes of a 442-piece level while the taskbar filled. The pieces are the 'prepare' stage,
@@ -118,12 +124,21 @@ async function exportChunkedFromOverview(overview, center, options) {
       if (p?.chunk) {
         const f = (p.chunk - 1 + (p.step === 'generate' ? 0 : 0.5)) / p.of;
         onProgress?.({ step: `Chunk ${p.chunk} of ${p.of}: ${p.step === 'generate' ? 'generating from the cache' : 'exporting'}…`, pct: Math.round(f * 90), phase: 'prepare', phaseFraction: f, phaseWeights: CHUNKED_PHASE_WEIGHTS });
-      } else onProgress?.({ step: 'Merging the chunks into one level…', pct: 92, phase: 'zip', phaseFraction: 0, phaseWeights: CHUNKED_PHASE_WEIGHTS });
+      } else {
+        const stagedMiB = scratch ? (scratch.stats().stagedBytes / 2 ** 20).toFixed(1) : null;
+        const step = stagedMiB === null
+          ? 'Merging the chunks into one level…'
+          : `Merging the chunks into one level… (${stagedMiB} MiB of temporary scene data on disk)`;
+        onProgress?.({ step, pct: 92, phase: 'zip', phaseFraction: 0, phaseWeights: CHUNKED_PHASE_WEIGHTS });
+      }
     },
     log: (m) => console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Chunked: ${m}`),
+    onMemoryStage: options.onMemoryStage,
   });
   onProgress?.({ step: 'Writing the level ZIP’s table of contents…', pct: 98, phase: 'zip', phaseFraction: 0.9, phaseWeights: CHUNKED_PHASE_WEIGHTS });
+  options.onMemoryStage?.({ step: 'zip-close-start' });
   const written = await writer.finish();
+  options.onMemoryStage?.({ step: 'zip-close-end' });
   console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Chunked: level ZIP: ${written.files} file(s), ${(written.bytes / 2 ** 20).toFixed(1)} MB${written.zip64 ? ', ZIP64 (over 65,535 files or 4 GB)' : ''}.`);
   const zipBlob = memory ? memory.blob() : null;
   console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Chunked level written in ${((performance.now() - t0) / 1000).toFixed(1)} s: ${chunks.map((c) => `${c.key} ${(c.ms / 1000).toFixed(1)} s`).join(', ')}.`);

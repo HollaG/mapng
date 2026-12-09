@@ -1,7 +1,7 @@
 // chunkSeamRoads.js: a finished chunk's solved road heights handed to the next chunk's solver.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { seamRoadsOut, seamRoadLookup, seamRoadPins } from '../services/chunkSeamRoads.js';
+import { seamRoadsOut, seamRoadsForFuture, seamRoadLookup, seamRoadPins } from '../services/chunkSeamRoads.js';
 import { joinSeamRoads } from '../services/chunkMerge.js';
 
 // a straight road along x, stations every 4 m, climbing 5 % from z0
@@ -56,4 +56,17 @@ test('where several finished chunks hold a stretch, the one that keeps the groun
   assert.equal(look.at(7, 50, 0).z, 10); assert.equal(look.at(7, 50, 0).from, 'A');
   // past what any of them keeps: a copy is still handed on (a tunnel's tube runs on there)
   assert.equal(look.at(7, 150, 0).z, 14);
+});
+
+test('trimming solved road stations keeps tunnel pins and held heights in the next chunk', () => {
+  const roads = seamRoadsOut(graphOf([edge('way', -1024, 512)], (x) => x * 0.05), 0, () => 'bored');
+  const trimmed = seamRoadsForFuture(roads, 2048, 256, 1);
+  const neighbour = { dx: -1792, dy: 0, key: 'west' };
+  const full = seamRoadLookup([{ ...neighbour, roads }]);
+  const strip = seamRoadLookup([{ ...neighbour, roads: trimmed }], undefined, 1024);
+  assert.ok(strip.stations < full.stations);
+  for (let x = -1024; x < -768; x += 0.7) {
+    assert.deepEqual(strip.at('way', x, 0), full.at('way', x, 0));
+    assert.equal(strip.heldAt(x, 0, (x + 1792) * 0.05), full.heldAt(x, 0, (x + 1792) * 0.05));
+  }
 });

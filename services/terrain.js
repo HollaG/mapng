@@ -2042,6 +2042,7 @@ export const fetchTerrainData = async (
     generateOSMTextureAsset = true,
     generateHybridTextureAsset = true,
     generateGameTextureAsset = true,
+    releasePaintedCanvases = false,
     globalTileConcurrency = 20,
     processingMetersPerPixel = 1,
     targetBounds = null,
@@ -2718,7 +2719,8 @@ export const fetchTerrainData = async (
 
   onProgress?.("Finalizing terrain data...");
   const satelliteTextureUrl = await canvasToSatelliteBlobUrl(finalSatCanvas);
-  const hybridSatelliteCanvas = keepSatelliteCanvasForHybrid(width) ? finalSatCanvas : null;
+  const hybridSatelliteCanvas = (generateHybridTextureAsset || generateGameTextureAsset) && keepSatelliteCanvasForHybrid(width)
+    ? finalSatCanvas : null;
   if (!hybridSatelliteCanvas) releaseCanvas(finalSatCanvas);
 
   const terrainData = {
@@ -2773,7 +2775,7 @@ export const fetchTerrainData = async (
       // (... and only up to OVERLAP_ENCODES_MAX_PX a side there too: at 8192 the three pictures and their encoders
       // together were the whole Generate's peak, 8.65 GB against 6.8 GB one at a time (measured,
       // scratch/memprobe/gen_peak.mjs; a 16 GB computer ran out of memory there, report MR-PM849Z))
-      const overlapEncodes = typeof window === 'undefined' && longSide <= OVERLAP_ENCODES_MAX_PX;
+      const overlapEncodes = !releasePaintedCanvases && typeof window === 'undefined' && longSide <= OVERLAP_ENCODES_MAX_PX;
       // (a picture's canvas the browser could not get the memory for throws InvalidStateError, "The object is in an invalid
       // state", at its first drawing call: said as what it is, out of memory, with what to do (a website Generate at 16384
       // ended on the bare text, report MR-EVAS7R, 2026-11-27))
@@ -2785,7 +2787,7 @@ export const fetchTerrainData = async (
       // (a big map in the desktop app's own process: a picture's canvas is let go once its PNG exists. The job keeps
       // the PNG and never the canvas (desktop/runner/jobFormat.mjs), and held to the end the three canvases and their
       // PNGs were 3.4 GB of an 8192 map's 8 GB.)
-      const dropCanvas = typeof window === 'undefined' && longSide > OVERLAP_ENCODES_MAX_PX;
+      const dropCanvas = releasePaintedCanvases || (typeof window === 'undefined' && longSide > OVERLAP_ENCODES_MAX_PX);
       const kept = (result) => { if (dropCanvas && result.blob && result.canvas) { releaseCanvas(result.canvas); return null; } return result.canvas; };
       if (generateOSMTextureAsset) {
         onProgress?.("Generating OSM texture...");

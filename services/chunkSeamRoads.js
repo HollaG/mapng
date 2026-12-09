@@ -42,6 +42,33 @@ export function seamRoadsOut(graph, minHeight, tunnelKind = () => '') {
   return out;
 }
 
+// Pad the footprint enough to cover every cell visited by at() and heldAt().
+const STATION_PAD_M = (Math.ceil(SEAM_HELD_REACH_M / CELL_M) + 1) * CELL_M;
+
+/** Keep stations that can be queried by a later chunk, plus their adjacent vertices. */
+export function seamRoadsForFuture(roads, size, overlap, mpp) {
+  const edge = (size / 2 - overlap) * mpp - STATION_PAD_M;
+  const out = [];
+  for (const road of roads) {
+    const n = road.x.length;
+    let first = -1; let end = -1;
+    const keep = () => out.push({
+      ...road, x: road.x.slice(first, end), y: road.y.slice(first, end), z: road.z.slice(first, end),
+    });
+    for (let i = 0; i < n; i++) {
+      if (road.x[i] < edge && road.y[i] > -edge) continue;
+      const from = Math.max(0, i - 1);
+      if (from > end) {
+        if (first >= 0) keep();
+        first = from;
+      }
+      end = Math.min(n, i + 2);
+    }
+    if (first >= 0) keep();
+  }
+  return out;
+}
+
 /**
  * The finished neighbours' road heights as this chunk sees them: { at(wayId, x, y) -> { z, tunnel, from (the neighbour's key) } | null, heldAt(x, y, z), roads,
  * stations }, or null when no finished chunk hands any on. neighbours: [{ key, roads (seamRoadsOut), owns(x, y) (whether that neighbour keeps the ground at a point of this
@@ -49,24 +76,32 @@ export function seamRoadsOut(graph, minHeight, tunnelKind = () => '') {
  * neighbour's centre from this chunk's, metres) }]. A road's height at a point is read between the neighbour's two
  * stations on the same OSM way nearest it, within `reach` in plan.
  */
-export function seamRoadLookup(neighbours, reach = SEAM_ROAD_REACH_M) {
+export function seamRoadLookup(neighbours, reach = SEAM_ROAD_REACH_M, halfSide = Infinity) {
   const grid = new Map(); let stations = 0; let roads = 0;
   const key = (cx, cy) => cx * 73856093 ^ cy * 19349663;
+  // Queries lie on the chunk grid. Keep enough padding for the cells queried
+  // by both lookups and retain the adjacent vertices used for interpolation.
+  const limit = halfSide + STATION_PAD_M;
   for (const nb of neighbours) {
     for (const r of nb.roads || []) {
-      roads++;
-      const road = { wayId: r.wayId, base: String(r.wayId).split('~')[0], tunnel: r.tunnel, from: nb.key ?? '', owns: nb.owns || null, z: r.z, x: Float64Array.from(r.x, (v) => v + nb.dx), y: Float64Array.from(r.y, (v) => v + nb.dy) };
+      const before = stations;
+      const road = { base: String(r.wayId).split('~')[0], tunnel: r.tunnel, from: nb.key ?? '', owns: nb.owns || null,
+        z: r.z, x: r.x, y: r.y, dx: nb.dx, dy: nb.dy };
       for (let i = 0; i < road.x.length; i++) {
-        const k = key(Math.floor(road.x[i] / CELL_M), Math.floor(road.y[i] / CELL_M));
+        const x = road.x[i] + road.dx; const y = road.y[i] + road.dy;
+        if (Math.abs(x) > limit || Math.abs(y) > limit) continue;
+        const k = key(Math.floor(x / CELL_M), Math.floor(y / CELL_M));
         let l = grid.get(k); if (!l) { l = []; grid.set(k, l); }
         l.push(road, i); stations++;
       }
+      if (stations > before) roads++;
     }
   }
   if (!stations) return null;
   // (a point against one piece of a road: its distance and the height there)
   const onPiece = (road, i, x, y) => {
-    const ax = road.x[i]; const ay = road.y[i]; const bx = road.x[i + 1]; const by = road.y[i + 1];
+    const ax = road.x[i] + road.dx; const ay = road.y[i] + road.dy;
+    const bx = road.x[i + 1] + road.dx; const by = road.y[i + 1] + road.dy;
     const ux = bx - ax; const uy = by - ay; const L2 = ux * ux + uy * uy;
     const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * ux + (y - ay) * uy) / L2)) : 0;
     const px = ax + ux * t; const py = ay + uy * t;
@@ -111,7 +146,7 @@ export function seamRoadLookup(neighbours, reach = SEAM_ROAD_REACH_M) {
       const l = grid.get(key(cx + ax, cy + ay)); if (!l) continue;
       for (let j = 0; j < l.length; j += 2) {
         const road = l[j]; const i = l[j + 1];
-        if (Math.abs(road.z[i] - z) <= dz && (road.x[i] - x) ** 2 + (road.y[i] - y) ** 2 <= within * within) return true;
+        if (Math.abs(road.z[i] - z) <= dz && (road.x[i] + road.dx - x) ** 2 + (road.y[i] + road.dy - y) ** 2 <= within * within) return true;
       }
     }
     return false;

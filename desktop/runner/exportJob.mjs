@@ -11,8 +11,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { installBrowserShims, installSourceRecorder } from './browserShims.mjs';
 import { reviveJobValue } from './jobFormat.mjs';
+import { createChunkScratch } from './chunkScratch.mjs';
 import { diskStepCache } from './diskStepCache.mjs';
-import { appApiFetch, send, startMemoryReports, exitAfterSending } from './common.mjs';
+import { appApiFetch, cancelSignal, send, startMemoryReports, exitAfterSending } from './common.mjs';
 
 // (MAPNG_ASSETS: set by the app; the repo's public/ when run by hand)
 installBrowserShims({
@@ -58,25 +59,63 @@ async function main() {
     }
   }
   sources.strict = process.env.MAPNG_STRICT_NO_DOWNLOAD === '1';
-  const { filename, steps, reused } = await exportBeamNGLevel(terrainData, job.center, {
-    ...job.options,
-    // (the steps nothing changed for since the last export, reused: services/stepCache.js)
-    stepCache: job.stepCacheDir ? diskStepCache(job.stepCacheDir) : null,
-    onProgress: (p) => send({ type: 'progress', ...p }),
-    zipSink: {
-      write(chunk) {
-        if (fd === null) { partial = path.join(job.outputDir, `.mapng-${process.pid}.zip.partial`); fd = fs.openSync(partial, 'w'); }
-        fs.writeSync(fd, chunk);
-        size += chunk.byteLength;
+  const signal = cancelSignal();
+  const scratch = terrainData?.chunked
+    ? createChunkScratch(path.join(jobDir, 'chunk-staging'), signal)
+    : null;
+  let result;
+  let out;
+  try {
+    result = await exportBeamNGLevel(terrainData, job.center, {
+      ...job.options,
+      signal,
+      chunkScratch: scratch,
+      // The steps that have not changed since the last export.
+      stepCache: job.stepCacheDir ? diskStepCache(job.stepCacheDir) : null,
+      onProgress: (p) => send({ type: 'progress', ...p }),
+      onMemoryStage: process.env.MAPNG_CHUNK_MEMORY_LOG === '1'
+        ? (stage) => console.log(JSON.stringify({ type: 'chunk-memory', ...stage, ...process.memoryUsage(), ...scratch?.stats(), zipBytes: size }))
+        : undefined,
+      zipSink: {
+        write(chunk) {
+          signal.throwIfAborted();
+          if (fd === null) {
+            partial = path.join(job.outputDir, `.mapng-${process.pid}.zip.partial`);
+            fd = fs.openSync(partial, 'wx');
+          }
+          let written = 0;
+          while (written < chunk.length) {
+            const count = fs.writeSync(fd, chunk, written, chunk.length - written);
+            if (!count) throw new Error('Could not finish writing the level ZIP');
+            written += count;
+          }
+          size += written;
+        },
       },
-    },
-  }).catch((error) => {
-    if (fd !== null) { fs.closeSync(fd); fs.rmSync(partial, { force: true }); }
+    });
+    fs.closeSync(fd);
+    fd = null;
+    out = path.join(job.outputDir, result.filename);
+    signal.throwIfAborted();
+    fs.renameSync(partial, out);
+    partial = null;
+  } catch (error) {
+    let cause = error;
+    while (cause.cause) cause = cause.cause;
+    if (cause.code === 'ENOSPC') {
+      throw new Error(`The disk ran out of space during export. Staging folder: ${jobDir}. ZIP destination: ${job.outputDir}.`, { cause: error });
+    }
     throw error;
-  });
-  fs.closeSync(fd);
-  const out = path.join(job.outputDir, filename);
-  fs.renameSync(partial, out);
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+    if (partial) fs.rmSync(partial, { force: true });
+    if (scratch) {
+      const { peakBytes } = scratch.stats();
+      console.log(`[Chunked] Peak temporary scene data: ${(peakBytes / 2 ** 20).toFixed(1)} MiB (plus the ZIP).`);
+      scratch.cleanup();
+    }
+  }
+  const { filename, steps, reused } = result;
   console.log(`[Sources] export ${job.sources?.mode || 'record'}: ${sources.recorded} recorded, ${sources.replayed} from saved data, ${sources.downloaded} downloaded`);
   if (job.sources?.mode === 'cache' && sources.downloaded) {
     console.warn(`[Sources] the export downloaded ${sources.downloaded} file(s) its data step should have fetched:`);
@@ -87,5 +126,5 @@ async function main() {
 
 main().then(
   () => exitAfterSending(0),
-  (error) => { send({ type: 'error', message: String(error?.message || error), stack: error?.stack }); exitAfterSending(1); },
+  (error) => { send({ type: 'error', message: String(error?.message || error), stack: error?.stack, aborted: error?.name === 'AbortError' }); exitAfterSending(1); },
 );

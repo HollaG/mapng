@@ -9,7 +9,7 @@
 import { chunkLayout, levelLattice, CHUNK_PX, OVERLAP_PX } from './chunkLayout.js';
 import { shapeRows } from './batchShape.js';
 import { exportChunked } from './chunkedExport.js';
-import { revokeTerrainTextureUrls } from './textureOnDemand.js';
+import { revokeTerrainTextureUrls, textureKindOf } from './textureOnDemand.js';
 
 export const OVERVIEW_MAX_SIDE = 4096;
 // a shape is chunked when its power-of-two square would pass this (one grid up to here, as before)
@@ -40,7 +40,7 @@ export function scaleFootprint(footprint, W, H, f) {
  * call's other arguments bound: the page's, or the desktop job's). Returns the overview terrainData with `chunked`.
  */
 export async function generateChunked({ fetch, center, W, H, mpp, footprint, generationOptions = {}, size = CHUNK_PX, overlap = OVERLAP_PX, onStatus = () => {}, log = () => {} }) {
-  const chunks = chunkLayout(footprint, W, H, { size, overlap });
+  const chunks = chunkLayout(footprint, W, H, { size, overlap, deferRuns: true });
   const L = levelLattice(center, mpp, W, H);
   const f = Math.max(1, Math.ceil(Math.max(W, H) / OVERVIEW_MAX_SIDE));
   const ov = scaleFootprint(footprint, W, H, f);
@@ -51,7 +51,7 @@ export async function generateChunked({ fetch, center, W, H, mpp, footprint, gen
     const c = chunks[k];
     onStatus({ chunk: k + 1, of: chunks.length });
     const t0 = Date.now();
-    const terrain = await fetch(L.chunkCenter(c), c.size, { ...baseOptions, processingMetersPerPixel: mpp, targetBounds: L.chunkBounds(c), footprint: { runs: c.runs }, chunkPrefetch: true });
+    const terrain = await fetch(L.chunkCenter(c), c.size, { ...baseOptions, ...chunkTextures(null), processingMetersPerPixel: mpp, targetBounds: L.chunkBounds(c), footprint: { runs: c.runs }, chunkPrefetch: true });
     revokeTerrainTextureUrls(terrain);
     log(`chunk ${c.key} (${k + 1}/${chunks.length}): data fetched and cached in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
@@ -72,14 +72,25 @@ export async function generateChunked({ fetch, center, W, H, mpp, footprint, gen
  * order (services/chunkedExport.js), then merged. fetch as for generateChunked; exportLevel(terrainData, center,
  * options) -> the export's result. Returns { zip (JSZip), chunks }.
  */
-export async function exportChunkedLevel({ JSZip, chunked, fetch, exportLevel, options, levelInfo = null, onProgress = () => {}, log = () => {}, signal = null, sink = null }) {
+export async function exportChunkedLevel({ JSZip, chunked, fetch, exportLevel, options, levelInfo = null, onProgress = () => {}, log = () => {}, signal = null, sink = null, scratch = null, onMemoryStage }) {
   const { center, W, H, mpp, size, overlap, footprint, generationOptions } = chunked;
   const chunkOptions = { ...options };   // (no surrounding backdrop per chunk: includeBackdrop off below)
+  const textureOptions = chunkTextures(textureKindOf(options.baseTexture ?? 'hybrid'));
   return exportChunked({
     JSZip, footprint, W, H, center, mpp, levelName: options.levelName, size, overlap,
-    generateChunk: (c, { bounds, center: cc }) => fetch(cc, c.size, { ...generationOptions, processingMetersPerPixel: mpp, targetBounds: bounds, footprint: { runs: c.runs } }),
+    generateChunk: (c, { bounds, center: cc }) => fetch(cc, c.size, { ...generationOptions, ...textureOptions, processingMetersPerPixel: mpp, targetBounds: bounds, footprint: { runs: c.runs } }),
     exportChunk: (td, cc, opts) => exportLevel(td, cc, opts),
     options: { ...chunkOptions, includeBackdrop: false },
-    levelInfo, onProgress, log, signal, sink,
+    levelInfo, onProgress, log, signal, sink, scratch, onMemoryStage,
   });
+}
+
+// Internal chunks have a fixed use. The overview still paints the choices shown in previews.
+function chunkTextures(kind) {
+  return {
+    generateOSMTextureAsset: kind === 'osm',
+    generateHybridTextureAsset: kind === 'hybrid',
+    generateGameTextureAsset: kind === 'game',
+    releasePaintedCanvases: true,
+  };
 }
