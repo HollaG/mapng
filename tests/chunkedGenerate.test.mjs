@@ -148,3 +148,22 @@ test('height strips reproduce full neighbour grids at irregular and four-way sea
     },
   });
 });
+
+test('export: every chunk gets the level-wide grass density cap (the 1.5 M cap spread over the level)', async () => {
+  const { GRASS_CLUMP_MAX_INSTANCES } = await import('../services/grassClumps.js');
+  const seen = [];
+  await exportChunked({
+    ...twoChunks, JSZip, levelName: 'test',
+    generateChunk: async () => ({}),
+    exportChunk: async (_terrain, _center, opts) => {
+      seen.push(opts.grassClumpMaxPerM2);
+      const chunkZip = new JSZip(); chunkZip.file(`levels/${opts.levelName}/x.txt`, 'x');
+      return { blob: await chunkZip.generateAsync({ type: 'uint8array' }), finalMinHeight: 0, finalHeights: new Float32Array(64) };
+    },
+  });
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every((v) => v === seen[0] && v > 0));
+  const area = GRASS_CLUMP_MAX_INSTANCES / seen[0];
+  const { W, H, mpp } = twoChunks;
+  assert.ok(Math.abs(area - W * H * mpp * mpp) / (W * H * mpp * mpp) < 0.01, `${area} m² against ${W * H * mpp * mpp}`);
+});

@@ -1041,9 +1041,19 @@ export async function exportVegetation(ex) {
     const c0 = performance.now();
     const covers = groundAsModels || !groundCoverObjects.length ? buildGroundCoverObjects(exportTerrainData, squareSize, true, biome) : groundCoverObjects;
     const kinds = clumpKindsFromGroundCover(covers);
+    // (a chunk plants only its core, as its ground models do: the overlap is its neighbour's, and both planting it
+    // doubled the grass along every seam; and at the level's density cap, options.grassClumpMaxPerM2)
+    const keep = footprint?.keepSquare || ex.groundKeepSquare || null;
+    const core = Array.isArray(ex.chunkCore) && ex.chunkCore.length === 4 ? ex.chunkCore : null;
+    const N = exportTerrainData.width;
+    const keepSquare = core
+      ? (i, j) => { const px = i + 0.5; const py = N - j - 0.5; return px >= core[0] && px < core[2] && py >= core[1] && py < core[3] && (!keep || keep(i, j)); }
+      : keep;
+    const maxPerM2 = Number(options?.grassClumpMaxPerM2) > 0 ? Number(options.grassClumpMaxPerM2) : Infinity;
     const placed = clumpPlacements(exportTerrainData, squareSize, {
-      layerMap: ex.terLayerMap, materialNames: ex.pbrResult?.materialNames, kinds, budget: clumpBudget, keepSquare: footprint?.keepSquare || ex.groundKeepSquare || null,
+      layerMap: ex.terLayerMap, materialNames: ex.pbrResult?.materialNames, kinds, budget: clumpBudget, keepSquare, maxPerM2,
     });
+    if (core || Number.isFinite(maxPerM2)) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Grass clumps (chunk): ${core ? `only its core, pixels ${core.join(', ')} of ${N}²` : 'the whole square'}; ${Number.isFinite(maxPerM2) ? `the level's cap of ${GRASS_CLUMP_MAX_INSTANCES} spread over the level: at most ${maxPerM2.toFixed(4)}/m²` : 'no level-wide density cap'}${placed.perM2 < maxPerM2 ? ' (not reached here)' : ''}.`);
     const used = placed.files.filter((f) => f.count > 0);
     const daes = [];
     for (const f of used) {
@@ -1056,7 +1066,7 @@ export async function exportVegetation(ex) {
     }
     grassClumps = { daes, materialDefs: clumpMaterialDefs(used.map((f) => f.kind), getBiomeRuntimeMaterialDefs(biome)) };
     const total = used.reduce((a, f) => a + f.count, 0); const bytes = used.reduce((a, f) => a + f.lines.length, 0);
-    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Grass clumps: ${total} Forest instance(s) of ${used.length} kind(s) from ${covers.length} ground cover(s) (${kinds.length} type(s) with a layer), on ${placed.squares} square(s) of their layers; ${clumpBudget}/m² asked${placed.capped ? `, held to ${placed.perM2.toFixed(3)}/m² by the ${GRASS_CLUMP_MAX_INSTANCES} instance cap (fewer, fuller clumps)` : ''}, ${(100 * placed.scale).toFixed(1)}% of a terrain level's ${placed.fullPerM2.toFixed(2)} clumps/m² there; no collision, each kind culled at its own size on screen (~${GRASS_CLUMP_CULL_M} m away); ${(bytes / 1e6).toFixed(1)} MB of placements; ${((performance.now() - c0) / 1000).toFixed(1)} s.`);
+    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Grass clumps: ${total} Forest instance(s) of ${used.length} kind(s) from ${covers.length} ground cover(s) (${kinds.length} type(s) with a layer), on ${placed.squares} square(s) of their layers; ${clumpBudget}/m² asked${placed.capped ? `, held to ${placed.perM2.toFixed(4)}/m² by the ${GRASS_CLUMP_MAX_INSTANCES} instance cap (fewer, fuller clumps)` : ''}, ${(100 * placed.scale).toFixed(1)}% of a terrain level's ${placed.fullPerM2.toFixed(2)} clumps/m² there; no collision, each kind culled at its own size on screen (~${GRASS_CLUMP_CULL_M} m away); ${(bytes / 1e6).toFixed(1)} MB of placements; ${((performance.now() - c0) / 1000).toFixed(1)} s.`);
     for (const f of placed.files) console.log(`${BEAMNG_EXPORT_SERVICE_LOG}   ${f.kind.name}: ${f.count} on ${f.kind.layer} (${f.kind.material}, ${f.kind.cards} card(s) ${f.kind.sizeMin}-${f.kind.sizeMax} m tall within ${f.kind.clumpRadius} m${f.triangles ? `, ${f.triangles} triangles, culled under ${clumpDetailPx(f.kind)} px` : ''})${f.count ? '' : ': none, its layer is not here'}.`);
   }
   vegLap('ground cover and item data done');

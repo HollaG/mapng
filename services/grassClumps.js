@@ -100,11 +100,12 @@ export async function generateClumpDAE(kind, { detailPx = clumpDetailPx(kind), s
 
 /**
  * Forest placements of the kinds on their layers, in level coordinates as the ground models (z: the grid height over
- * minHeight). budget: clump instances per m² of covered ground on average, held to maxInstances in all; the kinds
+ * minHeight). budget: clump instances per m² of covered ground on average, held to maxInstances in all and to maxPerM2
+ * (a chunked level's share of its level-wide cap); the kinds
  * keep the terrain level's proportions (their weights). Returns { files: [{ kind, lines, count }], squares, scale,
  * perM2 (the budget used), capped, fullPerM2 }.
  */
-export function clumpPlacements({ width: W, height: H, heightMap, minHeight }, sq, { layerMap, materialNames, kinds, budget = GRASS_CLUMP_BUDGET, maxInstances = GRASS_CLUMP_MAX_INSTANCES, keepSquare = null, seed = 13 }) {
+export function clumpPlacements({ width: W, height: H, heightMap, minHeight }, sq, { layerMap, materialNames, kinds, budget = GRASS_CLUMP_BUDGET, maxInstances = GRASS_CLUMP_MAX_INSTANCES, maxPerM2 = Infinity, keepSquare = null, seed = 13 }) {
   const ok = (v) => (Number.isFinite(v) && v > -10000 ? v : minHeight);
   const hAt = (i, j) => ok(heightMap[(H - 1 - Math.min(H - 1, Math.max(0, j))) * W + Math.min(W - 1, Math.max(0, i))]) - minHeight;
   const byLayer = new Map();   // layer index -> [kind index]
@@ -121,7 +122,10 @@ export function clumpPlacements({ width: W, height: H, heightMap, minHeight }, s
   }
   const area = squares * sq * sq;
   // (the budget, held to maxInstances over the whole level: a big map gets fewer, fuller clumps a square metre)
-  const perM2 = area > 0 ? Math.min(budget, maxInstances / area) : 0;
+  // (a chunk of a chunked level: maxPerM2, the level's cap spread over the whole level, so every chunk plants the same
+  // density and the level holds maxInstances in all, not maxInstances a chunk: services/chunkedExport.js)
+  const maxDensity = Number(maxPerM2) > 0 ? Number(maxPerM2) : Infinity;
+  const perM2 = area > 0 ? Math.min(budget, maxInstances / area, maxDensity) : 0;
   const scale = full > 0 ? Math.min(1, (perM2 * area) / (full * sq * sq)) : 0;
   const rnd = mulberry32(seed);
   const out = kinds.map(() => []);

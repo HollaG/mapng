@@ -6,6 +6,7 @@ import { chunkLayout, levelLattice, CHUNK_PX, OVERLAP_PX } from './chunkLayout.j
 import { createChunkMerger } from './chunkMerge.js';
 import { seamRoadLookup, seamRoadsForFuture } from './chunkSeamRoads.js';
 import { revokeTerrainTextureUrls } from './textureOnDemand.js';
+import { GRASS_CLUMP_MAX_INSTANCES } from './grassClumps.js';
 
 export const SEAM_EASE_PX = 64;
 
@@ -100,6 +101,14 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
   const L = levelLattice(center, mpp, W, H);
   const chunks = chunkLayout(footprint, W, H, { size, overlap, deferRuns: true });
   log(`${chunks.length} chunk(s) of ${size} px (overlap ${overlap}) over a ${W} x ${H} footprint grid`);
+  // (the level's grass cap, services/grassClumps.js GRASS_CLUMP_MAX_INSTANCES, is for the whole level: each chunk
+  // applying it again planted 1.5 million clumps a chunk, 204 million by chunk 137 of a 49 km level, 38 GB of
+  // staged scene data that filled the disk (2026-12-09). Spread over the level's area as a density every chunk keeps)
+  const levelAreaM2 = chunks.reduce((a, c) => a + Math.max(0, c.core[2] - c.core[0]) * Math.max(0, c.core[3] - c.core[1]), 0) * mpp * mpp;
+  if (options.grassClumpMaxPerM2 == null && levelAreaM2 > 0) {
+    options = { ...options, grassClumpMaxPerM2: GRASS_CLUMP_MAX_INSTANCES / levelAreaM2 };
+    log(`Grass clumps: the level's cap of ${GRASS_CLUMP_MAX_INSTANCES} over ${(levelAreaM2 / 1e6).toFixed(1)} km²: at most ${options.grassClumpMaxPerM2.toFixed(4)} a square metre in every chunk.`);
+  }
   const order = new Map(chunks.map((c, index) => [c.key, index]));
   const reach = Math.ceil(size / (size - overlap)) - 1;
   function lastHeightUse(c, index) {

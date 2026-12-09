@@ -92,7 +92,13 @@ is where each item's full text, numbers and file names now live.
 - **Export memory estimate for chunked levels:** it priced the whole level as one export (226 GB for this one);
   now one chunk's pixels and the fullest chunk's map points (overviewStats.chunkMapPointsMax), via
   estimateChunkedExportMemory (services/memoryEstimate.js).
-- **Owed:** the full 49 km Export again (in progress in the cloud session); the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and
+- **Grass in a chunked level (found 2026-12-09):** every chunk applied the level's 1.5 M grass-clump cap again
+  and planted its overlap too: 204 M clumps by chunk 137 of 196, 38 GB of staged scene data; the export died with
+  the disk full (54 GB free at the start), and parsing each chunk's 1.5 M lines in the merge drove the memory peaks
+  (10-11 GB). Fixed: services/chunkedExport.js spreads the cap over the level as a density
+  (options.grassClumpMaxPerM2), services/beamngStageObjects.js plants only the chunk's core. Tests in
+  tests/grassClumps.test.mjs and tests/chunkedGenerate.test.mjs.
+- **Owed:** the full 49 km Export again with the grass fix (in progress in the cloud session); the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and
   the What to build counts in the app.
 
 ## Now: nightly planet updates and the dead man's switch (2026-12-04)

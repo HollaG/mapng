@@ -100,3 +100,15 @@ test('the clump model, its Forest item and its material: one quad a card in a fu
   assert.equal(m.persistentId, undefined);
   assert.equal(m.Stages[0].baseColorMap, 'a.png');
 });
+
+test('a chunk of a chunked level keeps the level-wide density cap, not a cap of its own', () => {
+  const kinds = clumpKindsFromGroundCover([lawn, field]);
+  const free = clumpPlacements(terrain, 1, { layerMap, materialNames, kinds, budget: 2, seed: 5 });
+  const held = clumpPlacements(terrain, 1, { layerMap, materialNames, kinds, budget: 2, maxPerM2: 0.05, seed: 5 });
+  assert.equal(held.capped, true);
+  assert.ok(Math.abs(held.perM2 - 0.05) < 1e-9, String(held.perM2));
+  const n = (p) => p.files.reduce((a, f) => a + f.count, 0);
+  assert.ok(n(held) < n(free) / 10, `${n(held)} held, ${n(free)} free`);
+  // (no cap given: the old behaviour)
+  assert.equal(clumpPlacements(terrain, 1, { layerMap, materialNames, kinds, budget: 2, maxPerM2: 0, seed: 5 }).perM2, free.perM2);
+});
