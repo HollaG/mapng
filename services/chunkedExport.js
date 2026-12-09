@@ -123,6 +123,7 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
   // (a failure says which chunk it was in, and at which step: one of many, each minutes long)
   const inChunk = async (c, k, what, run) => {
     try { return await run(); } catch (e) {
+      signal?.throwIfAborted?.();
       if (e?.name === 'AbortError') throw e;
       const err = new Error(`Chunk ${c.key} (${k + 1} of ${chunks.length}), ${what}: ${e?.message || e}`); err.cause = e; err.chunk = c.key; throw err;
     }

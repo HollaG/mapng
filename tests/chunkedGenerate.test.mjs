@@ -104,6 +104,18 @@ test('export releases chunk textures on failure and cancellation', async (t) => 
   }
 });
 
+test('a cancellation during terrain generation is reported as an abort even if the fetch wraps the error', async () => {
+  const controller = new AbortController();
+  await assert.rejects(exportChunked({
+    ...twoChunks, JSZip, levelName: 'cancelled', signal: controller.signal,
+    generateChunk: async () => {
+      controller.abort();
+      throw new Error('Failed to download elevation terrain tiles');
+    },
+    exportChunk: async () => assert.fail('cancelled chunk reached export'),
+  }), { name: 'AbortError' });
+});
+
 test('chunk export paints the chosen texture, including the legacy painted alias', async () => {
   for (const [baseTexture, expected] of [
     [undefined, [false, true, false]], ['painted', [false, true, false]], ['game', [false, false, true]],
