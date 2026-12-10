@@ -6,8 +6,12 @@ export function createChunkSceneStaging(scratch, putStream) {
   let hasDecals = false;
   const joined = new Map();
   let droppedGroups = 0;
+  let unstagedRoads = 0;
 
-  function addItems(path, objects, dedupe) {
+  // (mayJoin(o): whether a DecalRoad could be one half of a road cut at a seam, so must stay open to joinSeamRoads.
+  // Every staged road held a record in memory to the end: a 49 km level's ~1.3 M made ~1 GB of the export's heap by
+  // chunk 150. A road that cannot join is written as it is, with no record; no test given: every road is staged)
+  function addItems(path, objects, dedupe, mayJoin = null) {
     let entry = items.get(path);
     if (!entry) {
       entry = { groups: new Set(), roads: [] };
@@ -19,7 +23,7 @@ export function createChunkSceneStaging(scratch, putStream) {
           if (entry.groups.has(o.name)) { droppedGroups++; continue; }
           entry.groups.add(o.name);
         }
-        if (dedupe && o.class === 'DecalRoad' && Array.isArray(o.nodes) && o.nodes.length >= 2) {
+        if (dedupe && o.class === 'DecalRoad' && Array.isArray(o.nodes) && o.nodes.length >= 2 && (!mayJoin || mayJoin(o))) {
           const ref = scratch.append('road geometry', JSON.stringify(o));
           entry.roads.push({
             o: { name: o.name, material: o.material, oneWay: o.oneWay, drivability: o.drivability, nodes: [o.nodes[0], o.nodes.at(-1)] },
@@ -27,7 +31,10 @@ export function createChunkSceneStaging(scratch, putStream) {
             ref,
           });
           yield `@${entry.roads.length - 1}`;
-        } else yield JSON.stringify(o);
+        } else {
+          if (dedupe && o.class === 'DecalRoad') unstagedRoads++;
+          yield JSON.stringify(o);
+        }
       }
     }
     scratch.appendLines(path, lines());
@@ -115,6 +122,7 @@ export function createChunkSceneStaging(scratch, putStream) {
   return {
     addItems, addDecals, addJoined, writeJoined,
     droppedGroups: () => droppedGroups,
+    unstagedRoads: () => unstagedRoads,
     roads: () => [...items.values()].flatMap(({ roads }) => roads),
     roadGeometry,
     // (divertRoad(object): a streamed level's roads go to its stream package, services/streamPackage.js, not the scene)

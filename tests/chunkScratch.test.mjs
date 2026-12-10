@@ -92,3 +92,81 @@ test('a failed ZIP write discards the temporary compressed entry', async (t) => 
   await assert.rejects(scratch.writeEntry(writer, 'entry', ['some scene data']), { code: 'ENOSPC' });
   assert.deepEqual(fs.readdirSync(dir), []);
 });
+
+test('a chunk core given: only roads ending near its edge are held open for the join, the level is the same', async (t) => {
+  const { scratch } = staging(t);
+  const chunks = fixture().map((c) => {
+    // (an inner road, 5 m from every core edge: written as built, no record kept)
+    const name = `levels/${c.levelName}/main/MissionGroup/items.level.json`;
+    return { ...c, coreM: [0, -50, 10, 50], inner: name };
+  });
+  for (const c of chunks) {
+    const text = await c.zip.file(c.inner).async('string');
+    c.zip.file(c.inner, `${text}\n${JSON.stringify({ class: 'DecalRoad', name: 'lane', material: 'asphalt', position: [5, 20, 0], nodes: [[5, 20, 0, 4], [5.5, 20, 0, 4]] })}`);
+  }
+  const expected = await mergeChunks(JSZip, chunks, 'level');
+  const memory = memorySink();
+  const writer = createZipStreamWriter(memory);
+  const logs = [];
+  const merger = createChunkMerger({
+    put: writer.add, has: writer.has,
+    putStream: (p, parts) => scratch.writeEntry(writer, p, parts),
+  }, 'level', { scratch, log: (l) => logs.push(l) });
+  for (const chunk of chunks) await merger.add(chunk);
+  await merger.finish();
+  await writer.finish();
+  const actual = await JSZip.loadAsync(await memory.blob().arrayBuffer());
+  const items = 'levels/level/main/MissionGroup/items.level.json';
+  const lines = async (zip) => (await zip.file(items).async('string')).split('\n').filter(Boolean).map((l) => JSON.parse(l)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  assert.deepEqual(await lines(actual), await lines(expected));
+  assert.ok(logs.some((l) => /6 road piece\(s\) looked at \(ends near a chunk's edge; 3 more lie inside/.test(l)), logs.join('\n'));
+  scratch.cleanup();
+});
+
+test('mayJoinAt: ends near the core edge or off it may join, an inner road may not, no core: every road', async () => {
+  const { mayJoinAt } = await import('../services/chunkMerge.js');
+  const road = (a, b) => ({ nodes: [a, b] });
+  const may = mayJoinAt([0, 0, 100, 100], 1000, 0);
+  assert.equal(may(road([1050, 50, 0], [1060, 50, 0])), false);
+  assert.equal(may(road([1050, 50, 0], [1099, 50, 0])), true);
+  assert.equal(may(road([1050, 2, 0], [1060, 50, 0])), true);
+  assert.equal(may(road([1050, 50, 0], [1200, 50, 0])), true);
+  assert.equal(mayJoinAt(null, 0, 0), null);
+});
+
+test('a real chunked export: a road cut at the core edge by the chunk exporter\'s own test is joined back across the seam', async (t) => {
+  const { exportChunked } = await import('../services/chunkedExport.js');
+  const { levelLattice, chunkLayout } = await import('../services/chunkLayout.js');
+  const { cutNodesTo } = await import('../services/beamngLevelFiles.js');
+  const { scratch } = staging(t);
+  const W = 12; const H = 6; const mpp = 2; const size = 8; const overlap = 2; const center = { lat: 1.35, lng: 103.8 };
+  const L = levelLattice(center, mpp, W, H);
+  const chunks = chunkLayout([[0, 0, W, H]], W, H, { size, overlap });
+  const memory = memorySink();
+  const writer = createZipStreamWriter(memory);
+  const logs = [];
+  let k = 0;
+  await exportChunked({
+    JSZip, footprint: [[0, 0, W, H]], W, H, center, mpp, size, overlap, levelName: 'seam',
+    sink: { put: writer.add, has: writer.has, putStream: (p, parts) => scratch.writeEntry(writer, p, parts) }, scratch,
+    log: (l) => logs.push(l),
+    generateChunk: async (c) => ({ width: c.size, processingMetersPerPixel: mpp }),
+    exportChunk: async (terrain, _center, opts) => {
+      const c = chunks[k++];
+      // (the chunk's own test, as services/beamngStageSetup.js builds it)
+      const [a, b, cc, d] = opts.chunkCore; const N = terrain.width; const sq = terrain.processingMetersPerPixel;
+      const owns = (x, y) => { const px = x / sq + N / 2; const py = N / 2 - y / sq; return px >= a && px < cc && py >= b && py < d; };
+      // (one east-west street across the seam, ending well inside both chunks, in this chunk's own metres)
+      const off = L.chunkOffsetM(c);
+      const nodes = []; for (let x = -7; x <= 7; x += 0.5) nodes.push([x - off.x, 1 - off.y, 0, 6]);
+      const pieces = cutNodesTo(nodes, owns);
+      const zip = new JSZip();
+      zip.file(`levels/${opts.levelName}/main/items.level.json`, pieces.map((n, i) => JSON.stringify({ class: 'DecalRoad', name: `street~${i}_c${c.key}`, material: 'asphalt', position: n[0].slice(0, 3), nodes: n })).join('\n'));
+      return { entries: zip, finalMinHeight: 0, finalHeights: new Float32Array(c.size * c.size) };
+    },
+  });
+  await writer.finish();
+  assert.equal(chunks.length, 2);
+  assert.ok(logs.some((l) => /roads: 2 road piece\(s\) looked at .*; 1 pair\(s\) cut at a seam joined back into one road/.test(l)), logs.filter((l) => /roads:/.test(l)).join('\n'));
+  scratch.cleanup();
+});

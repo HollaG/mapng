@@ -104,6 +104,10 @@ is where each item's full text, numbers and file names now live.
   TRIM_THRESHOLD_ for runners on Linux. Owed: the full test suite once run 4 ends (only the desktop tests ran beside
   it); a shorter export with and without the settings, RSS graphed; Windows' own figure on the user's PC. Smaller,
   later: staged DecalRoad records in chunkSceneStaging (~2.5 MB a chunk of JS heap) could be packed.
+  - Done 2026-12-10 (e641c96): only roads ending within 4 m of a chunk's core edge are staged for the seam join
+    (they were ~1 GB of heap by chunk 150). Owed: a small chunked export showing the same joins as before.
+  - Run 4 lost at chunk 152 of 196 (07:00 UTC): a gdb-injected malloc_trim, killed by its timeout, left glibc's arena
+    lock held and every thread waited on it. Never inject calls into a live runner; the settings above replace it.
 - **Standing (user, 2026-12-10): every code change that is re-exported ships a fresh Windows 11 x64 portable build**
   with all dependencies copied in (never symlinked node_modules; check the asar holds fs-extra and matches the last
   good listing), sent before the re-run.
