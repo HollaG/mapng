@@ -673,6 +673,14 @@ local function applyNav(res)
   if ts and ts.resetSignals then pcall(ts.resetSignals) end
   local trig = guihooks and guihooks.trigger
   if trig then guihooks.trigger = function(name, ...) if name ~= 'NavigationMapChanged' then return trig(name, ...) end end end
+  -- The table kept is the one in the map before our first reset, not the first one we hand over: the stock traffic
+  -- can start with the level, before our first graph (BeamNG.Earth starts it after, navgraph.lua:45), and keeps the
+  -- table it found (traffic.lua onTrafficStarted); map.reset empties that table, so its respawn search found our road
+  -- on the live map and then read nil from its own (in game 2026-12-10: traffic.lua:476 getNextSpawnPoint).
+  if not S.navPersistent then
+    local before = map.getMap and map.getMap()
+    if before and type(before.nodes) == 'table' then S.navPersistent = before.nodes end
+  end
   local ok, err = pcall(map.reset, res.nodes)
   if trig then guihooks.trigger = trig end
   if not ok then S.errors = S.errors + 1; log_('E', 'map.reset: ' .. tostring(err)); return end

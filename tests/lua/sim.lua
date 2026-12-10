@@ -115,8 +115,12 @@ end
 function MatrixF() local m = { c = {}, p = { x = 0, y = 0, z = 0 } }; function m:setColumn(i, v) self.c[i] = { v.x, v.y, v.z } end; function m:setPosition(v) self.p = { x = v.x, y = v.y, z = v.z } end; return m end
 be = { reloadCollision = function() counts.reloads = counts.reloads + 1 end, queueAllObjectLua = function() end }
 -- map.reset(nodes): the graph's shape checked as the game's map.lua would take it (BeamNG.Earth navgraph.lua:330-356)
-counts.navBad, counts.navMaxNodes = 0, 0
+counts.navBad, counts.navMaxNodes, counts.navStale = 0, 0, 0
 local mapNow = { nodes = {} }
+-- the stock traffic, started with the level (before any graph of ours), keeps the node table it found
+-- (gameplay/traffic.lua onTrafficStarted: mapNodes = map.getMap().nodes); its respawn search finds a road on the live
+-- map and then reads mapNodes[n1] (traffic.lua getNextSpawnPoint: "attempt to index a nil value", in game 2026-12-10)
+local trafficNodes = mapNow.nodes
 map = {
   reset = function(nodes)
     counts.navResets = counts.navResets + 1
@@ -131,9 +135,15 @@ map = {
       end
     end
     if n > counts.navMaxNodes then counts.navMaxNodes = n end
+    -- loadMap empties the old node table first, then installs the new one (BeamNG.Earth research 2026-10-10 §2.7.2)
+    for k in pairs(mapNow.nodes) do mapNow.nodes[k] = nil end
     mapNow = { nodes = nodes }
   end,
   getMap = function() return mapNow end,
+  -- after the frame's apply: every node of the live map must be in the table the traffic holds
+  checkTraffic = function()
+    for k in pairs(mapNow.nodes) do if trafficNodes[k] == nil then counts.navStale = counts.navStale + 1; return end end
+  end,
 }
 counts.grassFlushes = 0
 function flushGroundCoverGrids() counts.grassFlushes = counts.grassFlushes + 1 end
@@ -195,7 +205,7 @@ local function groundCovers() local n = 0; for _, o in pairs(objects) do if o.cl
 local trace = {}
 local function frame()
   clockT = clockT + 1 / 60; frames = frames + 1
-  streamer.onUpdate(1 / 60)
+  streamer.onUpdate(1 / 60); map.checkTraffic()
   local n = liveObjects(); if n > maxLive then maxLive = n end
   if traceOut and frames % 30 == 0 then
     local S2 = streamer._state()
@@ -303,12 +313,13 @@ if counts.items - counts.itemsRemoved > 0 then fail((counts.items - counts.items
 
 local st = streamer._state().stats
 if counts.navBad > 0 then fail(counts.navBad .. ' bad graph node(s) or edge(s)') end
+if counts.navStale > 0 then fail(counts.navStale .. ' frame(s) where the traffic\'s node table lacked the live graph\'s nodes') end
 if counts.grassFlushes < counts.swaps then fail(string.format('%d block swaps, %d grass flushes', counts.swaps, counts.grassFlushes)) end
 if groundCovers() ~= #(man.groundCover or {}) then fail(string.format('%d GroundCover objects, %d in the level', groundCovers(), #(man.groundCover or {}))) end
 local result = {
   frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
-  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
+  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navStale = counts.navStale, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }
 local parts = {}
 for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, tostring(v)) end
