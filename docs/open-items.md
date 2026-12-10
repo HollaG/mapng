@@ -106,6 +106,8 @@ is where each item's full text, numbers and file names now live.
   later: staged DecalRoad records in chunkSceneStaging (~2.5 MB a chunk of JS heap) could be packed.
   - Done 2026-12-10 (e641c96): only roads ending within 4 m of a chunk's core edge are staged for the seam join
     (they were ~1 GB of heap by chunk 150). Owed: a small chunked export showing the same joins as before.
+  - Run 5 (2026-12-10, both fixes, no live trims) finished all 196 chunks: export peak 10.1 GB of 12 GB, RSS
+    flat ~6 GB through chunk 120, 7-8 GB in the dense centre; woodlands_square.zip 24.2 GB, 376,350 files.
   - Run 4 lost at chunk 152 of 196 (07:00 UTC): a gdb-injected malloc_trim, killed by its timeout, left glibc's arena
     lock held and every thread waited on it. Never inject calls into a live runner; the settings above replace it.
 - **Standing (user, 2026-12-10): every code change that is re-exported ships a fresh Windows 11 x64 portable build**
