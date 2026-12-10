@@ -73,6 +73,16 @@ BeamNG.Earth builds its meshes live in a Python/Rust server and only pre-bakes r
 5. **Objects in 512 m cells, each with its bounds**: the export reads every model's bounds as it writes it, so the
    game decides per object, without opening the model, whether it is in reach. Radii per kind (manifest `radii`):
    ground 3 km, buildings 1.8 km, bridges 2.5 km, roads 1.5 km, trees 900 m, props 600 m, lights 450 m.
+10. **The AI's road graph as BeamNG.Earth keeps it** (2026-12-10, after the first in-game test: `map.reset()` with no
+   graph, which makes the game parse every road in the scene, took 416-440 ms on the 2.6 km sample, every ~10 s while
+   driving). The streamer builds the graph itself from MapNG's nav roads (drivable DecalRoads with lanes, speed limit,
+   one-way) within 1.1 km of the car, a slice a frame (BeamNG.Earth navgraph.lua:1450-1475), and hands it to
+   `map.reset(nodes)` every 400 m of driving (its WINDOW_M and spacing, navgraph.lua:3, 38-39), with its apply sequence
+   (signals reset, no UI map message, the node table kept, vehicles told, minimap reset: navgraph.lua:627-690). Nodes:
+   road ends, junctions (points two roads share), bends over 10 degrees, else one every 25 m (a node every 2 m made
+   44 k within 1.1 km); loose ends joined within 2 m. Sample level: 4,651 nodes, 92 % in one network, built in 83 ms
+   (LuaJIT, this container) over ~570 slices. The cost of `map.reset(nodes)` itself is measured in game
+   (`status().stats.navMs`).
 9. **Grass as BeamNG.Earth does it** (the user, 2026-12-10): the game's own GroundCover, which grows on the hidden,
    render-disabled TerrainBlock by its layer map (groundcover.lua:1-4). The streamed block carries MapNG's terrain
    layers (Grass, Lawn, DirtGrass...), so a streamed level gets the GroundCover objects a normal MapNG terrain level

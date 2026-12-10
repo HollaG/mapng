@@ -114,7 +114,27 @@ function vec3(x, y, z)
 end
 function MatrixF() local m = { c = {}, p = { x = 0, y = 0, z = 0 } }; function m:setColumn(i, v) self.c[i] = { v.x, v.y, v.z } end; function m:setPosition(v) self.p = { x = v.x, y = v.y, z = v.z } end; return m end
 be = { reloadCollision = function() counts.reloads = counts.reloads + 1 end, queueAllObjectLua = function() end }
-map = { reset = function() counts.navResets = counts.navResets + 1 end }
+-- map.reset(nodes): the graph's shape checked as the game's map.lua would take it (BeamNG.Earth navgraph.lua:330-356)
+counts.navBad, counts.navMaxNodes = 0, 0
+local mapNow = { nodes = {} }
+map = {
+  reset = function(nodes)
+    counts.navResets = counts.navResets + 1
+    if type(nodes) ~= 'table' then counts.navBad = counts.navBad + 1; return end
+    local n = 0
+    for name, nd in pairs(nodes) do
+      n = n + 1
+      if type(nd.pos) ~= 'table' or not nd.radius or type(nd.links) ~= 'table' then counts.navBad = counts.navBad + 1 end
+      for other, e in pairs(nd.links) do
+        if not nodes[other] or nodes[other].links[name] ~= e then counts.navBad = counts.navBad + 1 end
+        if not (e.inNode and e.outNode and e.inPos and e.outPos and e.drivability and e.speedLimit and type(e.lanes) == 'string' and e.lanes:match('^[+-]*$')) then counts.navBad = counts.navBad + 1 end
+      end
+    end
+    if n > counts.navMaxNodes then counts.navMaxNodes = n end
+    mapNow = { nodes = nodes }
+  end,
+  getMap = function() return mapNow end,
+}
 counts.grassFlushes = 0
 function flushGroundCoverGrids() counts.grassFlushes = counts.grassFlushes + 1 end
 Sim = { getDataBlockSet = function() return { addObject = function() end } end }
@@ -282,12 +302,13 @@ if left > 0 then fail(left .. ' object(s) left when every cell is far') end
 if counts.items - counts.itemsRemoved > 0 then fail((counts.items - counts.itemsRemoved) .. ' forest item(s) left') end
 
 local st = streamer._state().stats
+if counts.navBad > 0 then fail(counts.navBad .. ' bad graph node(s) or edge(s)') end
 if counts.grassFlushes < counts.swaps then fail(string.format('%d block swaps, %d grass flushes', counts.swaps, counts.grassFlushes)) end
 if groundCovers() ~= #(man.groundCover or {}) then fail(string.format('%d GroundCover objects, %d in the level', groundCovers(), #(man.groundCover or {}))) end
 local result = {
   frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
-  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
+  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }
 local parts = {}
 for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, tostring(v)) end

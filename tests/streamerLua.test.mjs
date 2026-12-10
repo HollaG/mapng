@@ -80,7 +80,7 @@ test('a drive across a package with the engine faked: things come and go with th
       const shape = `/levels/sim/chunks/k/b_${x}_${y}.dae`;
       pk.addShapeBounds(shape, '<float_array id="Mesh1-position-array">-10 -10 0 10 10 12</float_array>');
       pk.addObject({ class: 'TSStatic', name: `buildings_${x}_${y}`, shapeName: shape, position: [x, y, 10], collisionType: 'Collision Mesh' });
-      pk.addObject({ class: 'DecalRoad', name: `r_${x}_${y}`, material: 'asphalt', nodes: [[x, y + 30, 10, 6], [x + 150, y + 30, 10, 6]] });
+      pk.addObject({ class: 'DecalRoad', name: `r_${x}_${y}`, material: 'asphalt', drivability: 1, lanesLeft: 1, lanesRight: 1, nodes: [[x - 50, y + 30, 10, 6], [x, y + 30, 10, 6], [x + 150, y + 30, 10, 6]] });
     }
     for (let x = -1950; x <= 1950; x += 100) for (let y = -1950; y <= 1950; y += 100) pk.addForest({ type: 'tree_a', pos: [x, y, 10], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
     for (let x = -1990; x <= 1990; x += 20) for (let y = -1990; y <= 1990; y += 20) pk.addForest({ type: 'mapng_grass_grass_0', pos: [x, y, 10], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
@@ -98,6 +98,15 @@ test('a drive across a package with the engine faked: things come and go with th
     const { r, out, trace } = drive('0,0;1800,0;1800,1800;-1800,-1800');
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     // (grass every 20 m within 150 m: ~180 clumps; a 128 m cell's 41 more at most each side; trees within 900 m ~250)
+    // the AI's road graph: built here and handed over every ~400 m of driving (map.reset() parsing the scene took 440 ms
+    // in game), never empty where there are roads, every node and edge well formed (tests/lua/sim.lua navBad)
+    assert.ok(out.navMaxNodes > 0, 'a road graph was handed to the game');
+    let driven = 0; let lastAt = null; const gaps = [];
+    for (let i = 1; i < trace.length; i++) {
+      driven += Math.hypot(trace[i].x - trace[i - 1].x, trace[i].y - trace[i - 1].y);
+      if (trace[i].nav > trace[i - 1].nav) { if (lastAt !== null && driven - lastAt < 5000) gaps.push(driven - lastAt); lastAt = driven; }
+    }
+    assert.ok(gaps.length >= 3 && gaps.every((g) => g >= 350), `graph rebuild spacing (m): ${gaps.map(Math.round).join(', ')}`);
     const most = Math.max(...trace.map((t) => t.items));
     assert.ok(most < 2500, `forest items at once: ${most}`);
     // a teleport, then rebases every 700 m: all made again in the new frame, nothing left behind

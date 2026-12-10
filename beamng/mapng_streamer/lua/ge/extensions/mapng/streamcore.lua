@@ -308,6 +308,166 @@ function M.decodeLines(text, decode)
   return out, bad
 end
 
+-- ── the AI's road graph (BeamNG.Earth navgraph.lua's way: a node table handed to map.reset(nodes)) ─────────────
+-- From the streamed nav roads (MapNG's drivable DecalRoads: drivability > 0, beamngMapNavigation.js) within `windowM`
+-- of (cx, cy): a node at every road point (named by its place, so the same point keeps its name from one graph to the
+-- next), linked along each road; a road's end left loose is joined to the nearest point of another road within snapM
+-- (BeamNG's own parser joins ends that meet; MapNG's nav roads meet exactly at 90 % of junctions, 94 % joined with
+-- 2 m, measured on the Holland Village level 2026-12-10). Edge fields as navgraph.lua:350-354; lanes as its
+-- M.lanes (:157-160), MapNG's lanesLeft/lanesRight being physical sides in node order (beamngMapNavigation.js:66-78);
+-- links steeper than MAX_GRADE left out (navgraph.lua:162-171).
+M.NAV_MAX_GRADE = 0.45
+M.NAV_DEFAULT_SPEED = 13.9      -- m/s where MapNG's road has no speedLimit (50 km/h)
+
+function M.navLanes(forward, backward, leftHand)
+  local plus, minus = string.rep('+', forward), string.rep('-', backward)
+  return leftHand and (plus .. minus) or (minus .. plus)
+end
+
+local function navKey(x, y, z) return string.format('%d_%d_%d', floor(x * 20 + 0.5), floor(y * 20 + 0.5), floor(z / 3 + 0.5)) end
+M.navKey = navKey
+-- a road's point names, made once and kept on its record (the records outlive the graphs: one is built every 400 m)
+local function navKeys(rec)
+  local ks = rec.__nk
+  if not ks then
+    ks = {}
+    for i, n in ipairs(rec.nodes) do ks[i] = navKey(n[1], n[2], n[3]) end
+    rec.__nk = ks
+  end
+  return ks
+end
+M.navKeys = navKeys
+
+-- A job: :run(yield) builds the graph (yield() called every few hundred items: a coroutine's yield, or nothing);
+-- its result: { nodes = { [name] = { pos, radius, links = { [other] = edge } } }, nodeCount, edgeCount, snapped }.
+-- recs: an iterator of stream records; vec(x, y, z): the engine's vec3 (a plain table in tests).
+function M.newNavJob(recs, cx, cy, windowM, leftHand, snapM, vec)
+  local job = { cx = cx, cy = cy }
+  function job:run(yield)
+    local nodes, pos = {}, {}
+    local nn, ne, steps = 0, 0, 0
+    local function step() steps = steps + 1; if yield and steps % 48 == 0 then yield() end end
+    local function node(k, p, r)
+      local t = nodes[k]
+      if not t then
+        t = { pos = vec(p[1], p[2], p[3]), radius = r, links = {} }
+        nodes[k] = t; pos[k] = p; nn = nn + 1
+      elseif r > t.radius then t.radius = r end
+      return t
+    end
+    local function link(a, b, pa, pb, rec, fwd, back, ra, rb)
+      if a == b or nodes[a].links[b] then return end
+      local run = sqrt((pa[1] - pb[1]) ^ 2 + (pa[2] - pb[2]) ^ 2)
+      if abs(pa[3] - pb[3]) > M.NAV_MAX_GRADE * max(run, 1.0) then return end
+      local A, B = nodes[a], nodes[b]
+      local e = { drivability = tonumber(rec.drivability) or 1, oneWay = rec.oneWay == true, lanes = M.navLanes(fwd, back, leftHand),
+        speedLimit = tonumber(rec.speedLimit) or M.NAV_DEFAULT_SPEED, inNode = a, outNode = b, inPos = A.pos, outPos = B.pos,
+        inRadius = ra, outRadius = rb }
+      A.links[b] = e; B.links[a] = e; ne = ne + 1
+    end
+    local ends = {}
+    local x0, y0, x1, y1 = cx - windowM, cy - windowM, cx + windowM, cy + windowM
+    -- the nav roads in the window, and how many roads pass each point (a point of two or more is a junction: kept)
+    local roads, seen = {}, {}
+    for rec in recs do
+      step()
+      local bb = rec.__b
+      if rec.class == 'DecalRoad' and (tonumber(rec.drivability) or -1) > 0 and type(rec.nodes) == 'table' and #rec.nodes >= 2
+        and (not bb or (bb[4] >= x0 and bb[1] <= x1 and bb[5] >= y0 and bb[2] <= y1)) then
+        roads[#roads + 1] = rec
+        local mine = {}
+        for _, k in ipairs(navKeys(rec)) do
+          if not mine[k] then mine[k] = true; seen[k] = (seen[k] or 0) + 1 end
+        end
+      end
+    end
+    -- loose road ends (on no other road) joined to the nearest point of another road within snapM: that point is kept
+    -- (found among every point, before the thinning, so a join in the middle of a road keeps its point)
+    local grid, G, pts = {}, 4, {}
+    for ri, rec in ipairs(roads) do
+      local ks = navKeys(rec)
+      for i, n in ipairs(rec.nodes) do
+        if i % 8 == 0 then step() end
+        local k = ks[i]
+        if not pts[k] then
+          pts[k] = { n, ri }
+          local gk = floor(n[1] / G) .. '_' .. floor(n[2] / G)
+          local l = grid[gk]; if not l then l = {}; grid[gk] = l end
+          l[#l + 1] = k
+        end
+      end
+    end
+    local snaps = {}
+    for ri, rec in ipairs(roads) do
+      local ks = navKeys(rec)
+      for e, n in ipairs({ rec.nodes[1], rec.nodes[#rec.nodes] }) do
+        step()
+        local k = e == 1 and ks[1] or ks[#ks]
+        if (seen[k] or 0) == 1 then
+          local gx, gy = floor(n[1] / G), floor(n[2] / G)
+          local best, bd = nil, snapM
+          for dx = -1, 1 do for dy = -1, 1 do
+            for _, q in ipairs(grid[(gx + dx) .. '_' .. (gy + dy)] or {}) do
+              local p = pts[q]
+              if q ~= k and p[2] ~= ri then
+                local d = sqrt((p[1][1] - n[1]) ^ 2 + (p[1][2] - n[2]) ^ 2)
+                if d < bd and abs(p[1][3] - n[3]) < 1.5 then best, bd = q, d end
+              end
+            end
+          end end
+          if best then snaps[#snaps + 1] = { k = k, q = best, rec = rec }; seen[best] = math.max(seen[best] or 0, 2) end
+        end
+      end
+    end
+    -- a road's points kept: its ends, junctions, bends over KEEP_TURN, else one every KEEP_EVERY_M (BeamNG.Earth compacts
+    -- its graph too, navgraph.lua:366-367: a node every 2 m made 44 k nodes within 1.1 km of Holland Village)
+    local KEEP_EVERY_M, KEEP_TURN = 25, math.cos(math.rad(10))
+    for _, rec in ipairs(roads) do
+      do
+        local l, r = tonumber(rec.lanesLeft) or 1, tonumber(rec.lanesRight) or 1
+        if rec.oneWay == true then if leftHand then r = 0 else l = 0 end end
+        local fwd, back = leftHand and l or r, leftHand and r or l
+        local prevK, prevP, prevR
+        local ns = rec.nodes; local last = #ns; local ks = navKeys(rec)
+        for i, n in ipairs(ns) do
+          if i % 4 == 0 then step() end
+          local k = ks[i]
+          local keep = i == 1 or i == last or (seen[k] or 0) > 1
+          if not keep and prevP then
+            local dx, dy = n[1] - prevP[1], n[2] - prevP[2]
+            if dx * dx + dy * dy >= KEEP_EVERY_M * KEEP_EVERY_M then keep = true
+            else
+              local q = ns[i + 1]
+              local ax, ay, bx, by = n[1] - ns[i - 1][1], n[2] - ns[i - 1][2], q[1] - n[1], q[2] - n[2]
+              local la, lb = sqrt(ax * ax + ay * ay), sqrt(bx * bx + by * by)
+              if la > 0 and lb > 0 and (ax * bx + ay * by) / (la * lb) < KEEP_TURN then keep = true end
+            end
+          end
+          if keep then
+            local rad = (tonumber(n[4]) or 4) / 2
+            node(k, n, rad)
+            if prevK then link(prevK, k, prevP, n, rec, fwd, back, prevR, rad) end
+            prevK, prevP, prevR = k, n, rad
+          end
+        end
+      end
+    end
+    local snapped = 0
+    for _, sn in ipairs(snaps) do
+      step()
+      local a, b = nodes[sn.k], nodes[sn.q]
+      if a and b and not a.links[sn.q] then
+        local l, r = tonumber(sn.rec.lanesLeft) or 1, tonumber(sn.rec.lanesRight) or 1
+        local fwd, back = leftHand and l or r, leftHand and r or l
+        link(sn.k, sn.q, pos[sn.k], pos[sn.q], sn.rec, fwd, back, a.radius, b.radius); snapped = snapped + 1
+      end
+    end
+    self.result = { nodes = nodes, nodeCount = nn, edgeCount = ne, snapped = snapped }
+    return self.result
+  end
+  return job
+end
+
 -- ── budget ───────────────────────────────────────────────────────────────────
 
 -- The per-frame time budget (ms): `base`, `loading` while the car is (near) still or the stream is filling.

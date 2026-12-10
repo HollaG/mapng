@@ -56,8 +56,14 @@ M.cfg = {
   urgentS = 6,
   reloadDeletesS = 30,     -- colliders deleted far behind: their stale collision can wait (roads.lua RELOAD_DELETES_S)
   forestSolidSplit = true, -- trees beyond their collide radius use non-colliding copies of their types
-  navgraph = true,         -- map.reset() after roads come and go
-  navgraphEveryS = 10,
+  -- The AI's road graph, as BeamNG.Earth keeps it (navgraph.lua): built here from the nav roads within navWindowM of
+  -- the car, a little each frame, and handed to map.reset(nodes) again every navMoveM of driving (its graph reaches
+  -- WINDOW_M = 1100 m, a new one every ~400 m: navgraph.lua:3, 38-39). map.reset() with no graph made the game parse
+  -- every road in the scene: 416-440 ms on a 2.6 km level of 8,500 roads (in game, 2026-12-10).
+  navgraph = true,
+  navWindowM = 1100,
+  navMoveM = 400,
+  navSnapM = 2,
   rebaseM = 0,             -- move the world back to the origin past this distance (0: never; try 14000)
   checkEveryS = 0.25,      -- how often the wanted sets are worked out
   composeRows = 32,
@@ -426,6 +432,12 @@ local function start(levelName)
       for k, v in pairs(u.radii or {}) do M.radii[k] = v end
     end
   end
+  -- (the driving side for the graph's lanes: the level's roadRules, rightHandDrive meaning traffic on the left, as
+  -- BeamNG.Earth passes it to its lanes: navgraph.lua:157-160, 299)
+  do
+    local okI, info = pcall(function() return decodeJson(readFile('/levels/' .. levelName .. '/info.json')) end)
+    S.leftHand = okI and type(info) == 'table' and type(info.roadRules) == 'table' and info.roadRules.rightHandDrive == true or false
+  end
   S.gObjects = group('mapngStreamObjects')
   S.gRoads = group('mapngStreamRoads')
   local tb = findBlock()
@@ -645,17 +657,67 @@ end
 
 -- ── navgraph (navgraph.lua) ─────────────────────────────────────────────────
 
-local function maybeNavgraph(speed)
-  if not M.cfg.navgraph or not S.roadsChanged then return end
-  local t = now()
-  if t - S.lastNav < M.cfg.navgraphEveryS then return end
-  if #S.createQ > 0 then return end          -- (wait for the roads near the car to be in)
-  S.lastNav = t; S.roadsChanged = false
+-- every record of the object cells read so far (the graph's window lies inside them: their reach is the largest radius)
+local function allRecs()
+  return coroutine.wrap(function()
+    for _, c in pairs(S.cellRecs) do for _, e in ipairs(c.recs) do coroutine.yield(e.rec) end end
+  end)
+end
+
+-- The graph handed to the game, with what BeamNG.Earth does round it (navgraph.lua:627-690): the signals reset first,
+-- the UI not sent the whole map, the same node table object kept across resets (traffic caches it), every vehicle
+-- told to fetch the new map, the minimap's road index reset.
+local function applyNav(res)
   local clock = newClock()
-  local ok, err = pcall(map.reset)
+  local ts = rawget(_G, 'core_trafficSignals')
+  if ts and ts.resetSignals then pcall(ts.resetSignals) end
+  local trig = guihooks and guihooks.trigger
+  if trig then guihooks.trigger = function(name, ...) if name ~= 'NavigationMapChanged' then return trig(name, ...) end end end
+  local ok, err = pcall(map.reset, res.nodes)
+  if trig then guihooks.trigger = trig end
   if not ok then S.errors = S.errors + 1; log_('E', 'map.reset: ' .. tostring(err)); return end
+  local m = map.getMap and map.getMap()
+  if m and m.nodes then
+    if S.navPersistent and S.navPersistent ~= m.nodes then
+      for k in pairs(S.navPersistent) do S.navPersistent[k] = nil end
+      for k, v in pairs(m.nodes) do S.navPersistent[k] = v end
+      m.nodes = S.navPersistent
+    else
+      S.navPersistent = m.nodes
+    end
+  end
   if be and be.queueAllObjectLua then be:queueAllObjectLua('mapmgr.requestMap()') end
+  local mr = rawget(_G, 'ui_apps_minimap_roads')
+  if mr and mr.reset then pcall(mr.reset) end
   S.stats.navMs = clock()
+  S.stats.navApplies = (S.stats.navApplies or 0) + 1
+  S.stats.navNodes, S.stats.navEdges, S.stats.navSnapped = res.nodeCount, res.edgeCount, res.snapped
+end
+
+-- Each frame: start a graph when the car is navMoveM from the last one's middle (and the cells near it are read), work
+-- on it within the budget, hand it over when done.
+local function maybeNavgraph(x, y, deadline, clock)
+  if not M.cfg.navgraph then return end
+  if not S.navJob then
+    if S.navAt and math.max(math.abs(x - S.navAt[1]), math.abs(y - S.navAt[2])) < M.cfg.navMoveM then return end
+    if next(S.cellQueue) then return end      -- (wait for the cells near the car to be read)
+    local job = core.newNavJob(allRecs(), x, y, M.cfg.navWindowM, S.leftHand, M.cfg.navSnapM, vec3)
+    S.navJob = { job = job, co = coroutine.create(function() return job:run(coroutine.yield) end), x = x, y = y, ms = 0 }
+  end
+  local j = S.navJob
+  local t0 = clock()
+  while clock() < deadline do
+    local ok, err = coroutine.resume(j.co)
+    if not ok then S.errors = S.errors + 1; log_('E', 'navgraph: ' .. tostring(err)); S.navJob = nil; S.navAt = { x, y }; return end
+    if coroutine.status(j.co) == 'dead' then
+      j.ms = j.ms + (clock() - t0)
+      S.stats.navBuildMs = j.ms
+      applyNav(j.job.result)
+      S.navAt = { j.x, j.y }; S.navJob = nil
+      return
+    end
+  end
+  j.ms = j.ms + (clock() - t0)
 end
 
 -- ── grass: the level's GroundCover made again (BeamNG.Earth groundcover.lua M.rebuild, fieldsFor) ─────────────
@@ -718,6 +780,7 @@ if recovery then local d = recovery.recoveryPoints; if d and d.head and d.tail t
   S.ox, S.oy = nox, noy
   if S.block then composeNow(S.block.gx0, S.block.gy0) end
   rebuildGrass()
+  S.navAt = nil; S.navJob = nil
   S.lastCheck = -1e9; S.roadsChanged = true; S.filling = true
   wantReload(true)
 end
@@ -769,7 +832,7 @@ function M.onUpdate(dtReal)
     S.filling = (t - S.started < 10) or (#S.createQ > 200)
     work(core.budgetFor(M.cfg, speed, S.still, S.filling), x, y, speed)
     maybeReload()
-    maybeNavgraph(speed)
+    do local c = newClock(); maybeNavgraph(x, y, core.budgetFor(M.cfg, speed, S.still, S.filling), c) end
   end)
   if not ok then
     S.errors = (S.errors or 0) + 1
