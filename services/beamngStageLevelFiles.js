@@ -1058,7 +1058,7 @@ export async function exportCompress(ex) {
   const {
     beginStep, zipEntries, zipTotalBytes, yield_, levelName, zip, zipCompressor, report, entryCost, zipTotalCost,
     zipEntryBytes, options, finishProcessingLog, onProgress, exportT0, processingLog, structureChecks, ingameProbes,
-    keepFinalHeights, exportTerrainData, decalRoads, reportMarkdown, reportJson, reusedSteps,
+    keepFinalHeights, exportTerrainData, decalRoads, reportMarkdown, reportJson, reusedSteps, terLayerMap, pbrResult,
   } = ex;
   beginStep('compress', `Compressing ${zipEntries.length} files (${formatBytes(zipTotalBytes)}) into the level ZIP…`);
   await yield_();
@@ -1132,6 +1132,8 @@ export async function exportCompress(ex) {
     blob: zipBlob, filename: `${levelName}.zip`, structureChecks, ingameProbes,
     // (a chunk: its final heights for its neighbours' seams, services/chunkedExport.js)
     ...(keepFinalHeights ? { finalHeights: Float32Array.from(exportTerrainData.heightMap), finalMinHeight: exportTerrainData.minHeight, finalRoads: decalRoads?.seamRoads || [] } : {}),
+    // (a streamed level's chunk: its terrain layers, rows from the south, and their names, for the ground cells)
+    ...(keepFinalHeights && options.keepFinalLayers ? { finalLayerMap: terLayerMap ? Uint8Array.from(terLayerMap) : null, finalMaterialNames: pbrResult?.materialNames || null } : {}),
     // (the level's reports for the "done" window, read there without opening the zip again: export_report.md, and
     // export_report.json with the map data, for "Save report")
     report: reportMarkdown,

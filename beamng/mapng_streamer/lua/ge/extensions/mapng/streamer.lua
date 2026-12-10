@@ -1,0 +1,734 @@
+-- MapNG streamer: GE extension 'mapng_streamer' (lua/ge/extensions/mapng/streamer.lua).
+--
+-- Loads a streamed MapNG level's content round the car and drops it behind (docs/streaming/design.md). Active only in
+-- a level that has levels/<name>/stream/manifest.json (MapNG's "streamed level" export, services/streamPackage.js).
+--
+-- What it does, and where each technique comes from (BeamNG.Earth, MIT, github.com/TecnaGamer/BeamNG.Earth @ 56840f1,
+-- mod/beamng_earth/lua/ge/extensions/beamngEarth/):
+--  * Ground physics: the level's TerrainBlock is a hidden physics block (terrain.lua:5-9: setRenderEnabled(false), a
+--    render-disabled block stays collidable) that follows the car. Its .ter is composed here from the package's height
+--    cells and swapped in by terrainFile + postApply (terrain.lua:589-631: ~11 ms for 512², collision follows next
+--    frame with no be:reloadCollision; a new file name each time, the engine skips a name it already has).
+--  * The drawn ground: MapNG's ground models (TSStatic, collisionType None, as farfield.lua:449-466).
+--  * Objects as TSStatic (roads.lua:864-889: setField, setPosition, registerObject(''), group:addObject; 'dynamic'
+--    true so the sun's cached shadow map is not redrawn for each one, farfield.lua:456-461).
+--  * DecalRoads (roads.lua:933-942: fields, registerObject, insertNodeNoRegen per node, regenerate).
+--  * Collision only near the car, one throttled be:reloadCollision for many changes (roads.lua:16-17, 89-104: a
+--    TSStatic collides only after it; its cost grows with every colliding triangle loaded).
+--  * Forest items in small Forests from a pool, never deleted (trees.lua:62-66: one big Forest made every change slow;
+--    deleting a Forest whose items are in the static collision hung the game), createNewItem / removeItem
+--    (trees.lua:1279, 1295), non-colliding copies of item types (trees.lua:1048-1062).
+--  * A small, steady per-frame time budget for all of it (governor.lua:1-22).
+--  * AI roads: map.reset() rebuilds the navgraph from the roads now loaded (navgraph.lua:10, 657), then the vehicles
+--    are told to fetch it (navgraph.lua:682).
+--  * Rebase (off by default): translation only, vehicles by setClusterPosRelRot (rebase.lua:99-110).
+--
+-- Console: mapng_streamer.status(), mapng_streamer.set('budgetMs', 3), mapng_streamer.setRadius('building', 1200),
+--          mapng_streamer.showBlock(true), mapng_streamer.reload()
+
+local M = {}
+
+local core = require('mapng/streamcore')
+
+local LOG = 'mapngStreamer'
+local function log_(level, msg) if log then log(level, LOG, msg) else print(LOG .. ': ' .. msg) end end
+
+-- ── settings (mapng_streamer.set(name, value); the manifest's radii, then settings.json beside it, override) ──
+M.cfg = {
+  budgetMs = 2.0,          -- streaming work a frame while driving (governor.lua DEFAULT_TARGET_MS)
+  loadingBudgetMs = 8.0,   -- ... while the stream fills or the car stands (governor.lua LOADING_TARGET_MS)
+  hideBlock = true,        -- the physics TerrainBlock is not drawn (the ground models are)
+  groundCollision = false, -- the ground models collide too (off: the TerrainBlock is the ground's collision)
+  dynamicStatics = true,   -- TSStatics 'dynamic' (farfield.lua:456-461)
+  blockLeadS = 4,          -- the block is centred where the car will be this many seconds ahead (follow.lua LOOKAHEAD_S_1024)
+  blockRecentreM = 400,    -- ... and moved once the car is this far from its centre
+  blockEdgeM = 350,        -- ... at once (in one frame) when the car gets this near its collidable edge
+  collideLeadS = 14,       -- collision reaches this many seconds of driving (roads.lua COLLIDE_LEAD_S)
+  collideCapM = 2000,
+  reloadEveryS = 6,        -- be:reloadCollision at most this often (roads.lua RELOAD_EVERY_S) ...
+  reloadUrgentS = 1,       -- ... or this often when a collider the car reaches within urgentS waits
+  urgentS = 6,
+  reloadDeletesS = 30,     -- colliders deleted far behind: their stale collision can wait (roads.lua RELOAD_DELETES_S)
+  forestSolidSplit = true, -- trees beyond their collide radius use non-colliding copies of their types
+  navgraph = true,         -- map.reset() after roads come and go
+  navgraphEveryS = 10,
+  rebaseM = 0,             -- move the world back to the origin past this distance (0: never; try 14000)
+  checkEveryS = 0.25,      -- how often the wanted sets are worked out
+  tempDir = '/temp/mapng_stream/',
+}
+M.radii = {}
+
+local S = nil   -- the level's state (nil: not a streamed level)
+
+local function now() return os.clock() end      -- (in the game os.clock reads wall time: stopwatch.lua:4)
+local function newClock()
+  local hp = rawget(_G, 'hptimer')
+  if hp then
+    local ok, t = pcall(hp)
+    if ok and t and t.stopAndReset then t:stopAndReset(); local acc = 0; return function() acc = acc + t:stopAndReset(); return acc end end
+  end
+  local t0 = os.clock()
+  return function() return (os.clock() - t0) * 1000 end
+end
+
+-- ── files ────────────────────────────────────────────────────────────────────
+
+-- A file's bytes, binary-safe: io.open 'rb' first (the game's readFile opens text mode: baretrees.lua:430-444).
+local function readBin(path)
+  local f = io and io.open and io.open(path, 'rb')
+  if f then local d = f:read('*all'); f:close(); if d then return d end end
+  return readFile and readFile(path) or nil
+end
+local function writeBin(path, data)
+  local f = io and io.open and io.open(path, 'wb')
+  if f then f:write(data); f:close(); return true end
+  if writeFile then return writeFile(path, data) end
+  return false
+end
+local function decodeJson(text)
+  if jsonDecode then return jsonDecode(text) end
+  return require('json').decode(text)
+end
+
+-- ── groups ───────────────────────────────────────────────────────────────────
+
+local function group(name)
+  local g = scenetree.findObject(name)
+  if not g then
+    g = createObject('SimGroup')
+    g.canSave = false
+    g:registerObject(name)
+    scenetree.MissionGroup:addObject(g)
+  end
+  return g
+end
+
+-- ── the physics block ────────────────────────────────────────────────────────
+
+local function findBlock()
+  local tb = scenetree.findObject('theTerrain')
+  if tb then return tb end
+  for _, name in ipairs(scenetree.findClassObjects('TerrainBlock') or {}) do
+    local o = scenetree.findObject(name)
+    if o then return o end
+  end
+  return nil
+end
+
+local function applyBlockRender(tb)
+  if tb and tb.setRenderEnabled then pcall(function() tb:setRenderEnabled(not M.cfg.hideBlock) end) end
+end
+
+local function cellPath(ci, cj) return S.man.ground.dir .. 'g_' .. ci .. '_' .. cj .. '.bin' end
+
+-- A height cell, read once and kept while the block may need it (dropped when far).
+local function cellAt(ci, cj)
+  local key = ci .. '_' .. cj
+  local c = S.cells[key]
+  if c ~= nil then return c or nil end
+  if not S.groundCells[key] then S.cells[key] = false; return nil end
+  local bytes = readBin(cellPath(ci, cj))
+  local cell, why = core.parseCell(bytes)
+  if not cell then
+    S.errors = S.errors + 1
+    log_('E', 'ground cell ' .. key .. ': ' .. tostring(why))
+    S.cells[key] = false
+    return nil
+  end
+  S.cells[key] = cell
+  return cell
+end
+
+-- Swap the block to a composed .ter (terrain.lua:595-631).
+local function swapBlock(job)
+  local tb = findBlock()
+  if not tb then S.errors = S.errors + 1; log_('E', 'no TerrainBlock to move'); return false end
+  S.blockSerial = S.blockSerial + 1
+  local path = M.cfg.tempDir .. S.levelName .. '/blk_' .. S.blockSerial .. '.ter'
+  local clock = newClock()
+  if FS and FS.directoryCreate then pcall(function() FS:directoryCreate(M.cfg.tempDir .. S.levelName .. '/', true) end) end
+  if not writeBin(path, job:bytes()) then S.errors = S.errors + 1; log_('E', 'could not write ' .. path); return false end
+  local tWrite = clock()
+  local x, y, z = core.blockPosition(S.fr, job.gx0, job.gy0)
+  local ok, err = pcall(function()
+    tb:setField('maxHeight', 0, tostring(S.fr.maxHeight))
+    tb:setField('squareSize', 0, tostring(S.fr.mpp))
+    tb:setPosition(vec3(x - S.ox, y - S.oy, z))
+    tb:setField('terrainFile', 0, path)
+    tb:postApply()
+  end)
+  applyBlockRender(tb)
+  if not ok then S.errors = S.errors + 1; log_('E', 'block swap failed: ' .. tostring(err)); return false end
+  -- the file before the last one is no longer bound: removed (the last one may still be read this frame)
+  if S.lastBlockFile and FS and FS.removeFile then pcall(function() FS:removeFile(S.lastBlockFile) end) end
+  S.lastBlockFile = S.blockFile
+  S.blockFile = path
+  S.block = { gx0 = job.gx0, gy0 = job.gy0 }
+  S.stats.swaps = S.stats.swaps + 1
+  S.stats.lastSwapMs = clock()
+  S.stats.lastWriteMs = tWrite
+  -- cells far from the new block are let go
+  local px = S.fr.cellPx; local n = S.fr.blockPx
+  for key, c in pairs(S.cells) do
+    local ci, cj = key:match('^(-?%d+)_(-?%d+)$')
+    ci, cj = tonumber(ci), tonumber(cj)
+    if ci and (ci * px < job.gx0 - n or ci * px > job.gx0 + 2 * n or cj * px < job.gy0 - n or cj * px > job.gy0 + 2 * n) then S.cells[key] = nil end
+  end
+  log_('I', string.format('block %d at (%.0f, %.0f): %d cells missing (holes), write %.1f ms, swap %.1f ms', S.blockSerial, x, y, job.missing, tWrite, S.stats.lastSwapMs))
+  return true
+end
+
+local function composeNow(gx0, gy0)
+  local job = core.newComposer(S.fr, gx0, gy0, cellAt)
+  while not job:step() do end
+  return swapBlock(job)
+end
+
+-- ── spawning ─────────────────────────────────────────────────────────────────
+
+local function setFields(o, rec, override)
+  for k, v in pairs(rec) do
+    if not core.SKIP_FIELDS[k] and k:sub(1, 2) ~= '__' then
+      local val = override and override[k]
+      if val == nil then val = core.fieldText(v) end
+      pcall(function() o:setField(k, 0, val) end)
+    end
+  end
+end
+
+local function placeTransform(o, rec, px, py, pz)
+  if not core.isIdentityRotation(rec.rotationMatrix) and MatrixF then
+    local r = rec.rotationMatrix
+    local m = MatrixF(true)
+    for c = 0, 2 do m:setColumn(c, vec3(r[1 + c], r[4 + c], r[7 + c])) end
+    m:setPosition(vec3(px, py, pz))
+    o:setTransform(m)
+  end
+  if type(rec.scale) == 'table' and o.setScale then o:setScale(vec3(rec.scale[1] or 1, rec.scale[2] or 1, rec.scale[3] or 1)) end
+end
+
+local COLLIDERS = { TSStatic = true }
+
+-- The collision type an object of `kind` has now (its own when it should collide, 'None' else).
+local function collisionFor(rec, solid)
+  if rec.class ~= 'TSStatic' then return nil end
+  if rec.__k == 'ground' and not M.cfg.groundCollision then return 'None' end
+  local own = rec.collisionType or 'Collision Mesh'
+  return solid and own or 'None'
+end
+
+local function spawn(rec, solid)
+  local cls = rec.class
+  local p = rec.position or { 0, 0, 0 }
+  local px, py, pz = (p[1] or 0) - S.ox, (p[2] or 0) - S.oy, p[3] or 0
+  if cls == 'DecalRoad' then
+    local r = createObject('DecalRoad')
+    setFields(r, rec)
+    r.canSave = false
+    r:registerObject('')
+    S.gRoads:addObject(r)
+    for _, n in ipairs(rec.nodes or {}) do r:insertNodeNoRegen(vec3(n[1] - S.ox, n[2] - S.oy, n[3]), n[4] or 4, -1) end
+    r:regenerate()
+    return r:getId()
+  end
+  local o = createObject(cls)
+  if not o then return nil end
+  local override = nil
+  if COLLIDERS[cls] then
+    override = { collisionType = collisionFor(rec, solid) }
+    if M.cfg.dynamicStatics then override.dynamic = '1' end
+  end
+  setFields(o, rec, override)
+  -- (set whether or not the line names them: a TSStatic left without a collision type collides, the engine's default)
+  if override then
+    pcall(function() o:setField('collisionType', 0, override.collisionType) end)
+    if override.dynamic then pcall(function() o:setField('dynamic', 0, '1') end) end
+  end
+  o.canSave = false
+  if o.setPosition then o:setPosition(vec3(px, py, pz)) end
+  if not o:registerObject('') then pcall(function() o:delete() end); return nil end
+  placeTransform(o, rec, px, py, pz)
+  S.gObjects:addObject(o)
+  return o:getId()
+end
+
+local function despawn(id)
+  local o = id and scenetree.findObjectById(id)
+  if o then o:delete() end
+end
+
+-- ── collision rebuilds (roads.lua 89-104) ───────────────────────────────────
+
+local function wantReload(urgent, deleteOnly)
+  S.reload.pending = true
+  if urgent then S.reload.urgent = true end
+  if not deleteOnly then S.reload.changed = true end
+end
+
+local function maybeReload()
+  local r = S.reload
+  if not r.pending then return end
+  local t = now(); local since = t - r.last
+  local due = (r.urgent and since >= M.cfg.reloadUrgentS) or (r.changed and since >= M.cfg.reloadEveryS) or since >= M.cfg.reloadDeletesS
+  if not due then return end
+  local clock = newClock()
+  be:reloadCollision()
+  S.stats.reloads = S.stats.reloads + 1
+  S.stats.lastReloadMs = clock()
+  r.pending, r.urgent, r.changed, r.last = false, false, false, t
+end
+
+-- ── forest (trees.lua) ──────────────────────────────────────────────────────
+
+local function forestFromPool()
+  local f = table.remove(S.forestPool)
+  if f then f = scenetree.findObjectById(f) end
+  if f then return f end
+  S.forestCount = S.forestCount + 1
+  f = createObject('Forest')
+  f:registerObject('mapngStreamForest_' .. S.forestCount)
+  f.canSave = false
+  scenetree.MissionGroup:addObject(f)
+  return f
+end
+
+local COPY_FIELDS = { 'windScale', 'branchAmp', 'detailAmp', 'trunkBendScale', 'tightnessCoefficient', 'dampingCoefficient', 'mass', 'rigidity', 'detailFreq', 'annotation' }
+-- The item type for a level type name, solid or a non-colliding copy (trees.lua:1048-1062).
+local function itemType(name, solid)
+  local key = solid and name or (name .. '#n')
+  local d = S.types[key]
+  if d ~= nil then return d or nil end
+  local base = scenetree.findObject(name)
+  if not base then S.types[key] = false; S.stats.missingTypes = S.stats.missingTypes + 1; return nil end
+  if solid or not M.cfg.forestSolidSplit then S.types[key] = base; return base end
+  local cname = 'mapngStream_' .. name .. '_n'
+  d = scenetree.findObject(cname)
+  if not d then
+    d = (worldEditorCppApi and worldEditorCppApi.createObject) and worldEditorCppApi.createObject('TSForestItemData') or createObject('TSForestItemData')
+    d:setField('shapeFile', 0, base:getField('shapeFile', 0))
+    d:setField('collidable', 0, '0')
+    for _, f in ipairs(COPY_FIELDS) do local v = base:getField(f, 0); if v and v ~= '' then d:setField(f, 0, v) end end
+    d:registerObject(cname)
+    if Sim and Sim.getDataBlockSet then Sim.getDataBlockSet():addObject(d) end
+  end
+  S.types[key] = d
+  return d
+end
+
+local itemMat, itemVec, itemPos
+-- Make up to `budget` items of cell `fc`; returns whether it is done.
+local function forestFill(fc, deadline, clock)
+  if not fc.forest then fc.forest = forestFromPool(); fc.made = {} end
+  local fd = fc.forest:getData()
+  if not itemMat then itemMat, itemVec, itemPos = MatrixF(true), vec3(0, 0, 0), vec3(0, 0, 0) end
+  local items = fc.items
+  local i = fc.next or 1
+  while i <= #items do
+    local it = items[i]
+    local d = itemType(it.type, fc.solid)
+    if d then
+      local r = it.rotationMatrix
+      if r and #r == 9 then
+        for c = 0, 2 do itemVec:set(r[1 + c], r[4 + c], r[7 + c]); itemMat:setColumn(c, itemVec) end
+      else
+        itemVec:set(1, 0, 0); itemMat:setColumn(0, itemVec); itemVec:set(0, 1, 0); itemMat:setColumn(1, itemVec)
+        itemVec:set(0, 0, 1); itemMat:setColumn(2, itemVec)
+      end
+      itemPos:set(it.pos[1] - S.ox, it.pos[2] - S.oy, it.pos[3]); itemMat:setPosition(itemPos)
+      local ok, made = pcall(function() return fd:createNewItem(d, itemMat, it.scale or 1) end)
+      if ok and made then fc.made[#fc.made + 1] = made; S.stats.items = S.stats.items + 1 else S.errors = S.errors + 1 end
+    end
+    i = i + 1
+    if i % 32 == 0 and clock() > deadline then break end
+  end
+  fc.next = i
+  if i > #items then fc.filled = true; if fc.solid then wantReload(false) end; return true end
+  return false
+end
+
+local function forestClear(fc)
+  if fc.forest and fc.made then
+    local fd = fc.forest:getData()
+    for _, it in ipairs(fc.made) do pcall(function() fd:removeItem(it) end) end
+    S.stats.items = S.stats.items - #fc.made
+    S.forestPool[#S.forestPool + 1] = fc.forest:getID()
+    if fc.solid then wantReload(false, true) end
+  end
+  fc.forest, fc.made, fc.next, fc.filled = nil, nil, nil, false
+end
+
+-- ── the level's state ───────────────────────────────────────────────────────
+
+local function radius(kind)
+  local r = M.radii[kind] or M.radii.other or { load = 1000 }
+  return r
+end
+
+local function loadManifest(levelName)
+  local path = '/levels/' .. levelName .. '/stream/manifest.json'
+  if not (FS and FS:fileExists(path)) then return nil end
+  local text = readFile(path)
+  local ok, man = pcall(decodeJson, text)
+  if not ok or type(man) ~= 'table' or man.format ~= 'mapng-stream' then log_('E', 'bad manifest ' .. path); return nil end
+  return man, path
+end
+
+local function start(levelName)
+  local man = loadManifest(levelName)
+  if not man then S = nil; return end
+  local fr = core.frame(man)
+  S = {
+    levelName = levelName, man = man, fr = fr, ox = 0, oy = 0,
+    groundCells = {}, cells = {}, block = nil, job = nil, blockSerial = 0,
+    cellRecs = {},       -- object cell key -> { recs = { {rec, id, solid} }, loaded = true }
+    cellQueue = {},      -- object cell keys to read
+    forestCells = {},    -- key -> { items, forest, made, solid, filled }
+    forestPool = {}, forestCount = 0, types = {},
+    createQ = {}, deleteQ = {}, solidQ = {},
+    reload = { pending = false, last = -1e9 },
+    lastCheck = -1e9, still = 0, started = now(), errors = 0, maxExt = 0,
+    roadsChanged = false, lastNav = -1e9,
+    stats = { swaps = 0, reloads = 0, objects = 0, items = 0, made = 0, deleted = 0, missingTypes = 0, lastSwapMs = 0, lastReloadMs = 0 },
+  }
+  for _, key in ipairs(man.ground.cells or {}) do S.groundCells[key] = true end
+  for _, c in pairs(man.objects.cells or {}) do if (c.ext or 0) > S.maxExt then S.maxExt = c.ext end end
+  M.radii = {}
+  for k, v in pairs(man.radii or {}) do M.radii[k] = { load = v.load, collide = v.collide } end
+  local userCfg = '/levels/' .. levelName .. '/stream/settings.json'
+  if FS:fileExists(userCfg) then
+    local ok, u = pcall(decodeJson, readFile(userCfg))
+    if ok and type(u) == 'table' then
+      for k, v in pairs(u.cfg or {}) do M.cfg[k] = v end
+      for k, v in pairs(u.radii or {}) do M.radii[k] = v end
+    end
+  end
+  S.gObjects = group('mapngStreamObjects')
+  S.gRoads = group('mapngStreamRoads')
+  local tb = findBlock()
+  if tb then
+    applyBlockRender(tb)
+    local st = man.ground.start
+    S.block = { gx0 = st.gx0, gy0 = st.gy0 }        -- (the level's own terrain.ter is this block)
+  else
+    log_('W', 'no TerrainBlock in the level: the ground has no collision')
+  end
+  log_('I', string.format('streamed level %s: %d ground cells, %d object cells, block %d samples at %.2f m', levelName,
+    #(man.ground.cells or {}), (function() local n = 0; for _ in pairs(man.objects.cells) do n = n + 1 end; return n end)(), fr.blockPx, fr.mpp))
+end
+
+-- ── the focus (the car, else the camera) ─────────────────────────────────────
+
+local function focus()
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  if veh then
+    local p = veh:getPosition(); local v = veh:getVelocity()
+    return p.x + S.ox, p.y + S.oy, p.z, v.x, v.y, math.sqrt(v.x * v.x + v.y * v.y)
+  end
+  if core_camera and core_camera.getPosition then
+    local p = core_camera.getPosition()
+    return p.x + S.ox, p.y + S.oy, p.z, 0, 0, 0
+  end
+  return 0, 0, 0, 0, 0, 0
+end
+
+-- ── what is wanted (every checkEveryS) ──────────────────────────────────────
+
+local function plan(x, y, speed)
+  local maxR = 0
+  for _, r in pairs(M.radii) do if r.load and r.load > maxR then maxR = r.load end end
+  local near = core.cellsNear(S.fr, S.man.objects.cells, x, y, maxR, S.maxExt)
+  -- object cells to read / drop
+  for key, info in pairs(near) do
+    local c = S.cellRecs[key]
+    if c and c.dropping then c.dropping = false; for _, e in ipairs(c.recs) do e.dropped = false end end
+    if info.o and info.o > 0 and not c and not S.cellQueue[key] then S.cellQueue[key] = true end
+  end
+  for key, c in pairs(S.cellRecs) do
+    if not near[key] and not c.dropping then
+      for _, e in ipairs(c.recs) do
+        e.dropped = true; e.queued = false
+        if e.id and not e.deleting then e.deleting = true; S.deleteQ[#S.deleteQ + 1] = e end
+      end
+      c.dropping = true
+    end
+  end
+  -- objects to make / delete / turn solid
+  local create = {}
+  for key, c in pairs(S.cellRecs) do
+    if not c.dropping then
+      for _, e in ipairs(c.recs) do
+        local r = radius(e.rec.__k)
+        local d = core.objDist(e.rec, x, y)
+        local want = core.wantLoaded(d, r.load, e.id ~= nil)
+        if want and not e.id and not e.queued then e.queued = true; e.d = d; create[#create + 1] = e
+        elseif not want and e.id and not e.deleting then e.deleting = true; S.deleteQ[#S.deleteQ + 1] = e end
+        if e.id and not e.deleting and COLLIDERS[e.rec.class] and r.collide then
+          local cr = core.collideRadius(r.collide, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
+          local solid = core.wantLoaded(d, cr, e.solid)
+          if solid ~= (e.solid or false) then
+            e.solidWant = solid; e.d = d
+            if not e.solidQueued then e.solidQueued = true; S.solidQ[#S.solidQ + 1] = e end
+          end
+        end
+      end
+    end
+  end
+  core.byDistance(create)
+  for _, e in ipairs(create) do S.createQ[#S.createQ + 1] = e end
+  -- forest cells
+  local fr = radius('forest')
+  local fnear = core.cellsNear(S.fr, S.man.objects.cells, x, y, fr.load, 0)
+  local cr = core.collideRadius(fr.collide or 0, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
+  local solidNear = core.cellsNear(S.fr, S.man.objects.cells, x, y, cr, 0)
+  for key, info in pairs(fnear) do
+    if (info.f or 0) > 0 and not S.forestCells[key] then
+      S.forestCells[key] = { key = key, solid = solidNear[key] ~= nil, d = 0 }
+    end
+  end
+  for key, fc in pairs(S.forestCells) do
+    if not fnear[key] then fc.drop = true
+    else
+      local solid = solidNear[key] ~= nil
+      if fc.filled and solid ~= fc.solid then forestClear(fc); fc.solid = solid end
+    end
+  end
+end
+
+-- ── a frame's work ───────────────────────────────────────────────────────────
+
+local function work(budgetMs, x, y, speed)
+  local clock = newClock()
+  local deadline = budgetMs
+  -- deletes first (cheap), then the block job, then reads, solids, creates, forest
+  while #S.deleteQ > 0 and clock() < deadline do
+    local e = table.remove(S.deleteQ)
+    e.deleting = false
+    if e.id then
+      despawn(e.id); e.id = nil; e.queued = false; S.stats.deleted = S.stats.deleted + 1; S.stats.objects = S.stats.objects - 1
+      if e.rec.class == 'DecalRoad' then S.roadsChanged = true end
+      if e.solid then wantReload(core.objDist(e.rec, x, y) < 200, true) end
+      e.solid = false
+    end
+  end
+  for key, c in pairs(S.cellRecs) do
+    if c.dropping then
+      local live = false
+      for _, e in ipairs(c.recs) do if e.id then live = true; break end end
+      if not live then S.cellRecs[key] = nil end
+    end
+  end
+  -- the block (one cell a step)
+  if S.job then
+    while clock() < deadline do
+      if S.job:step() then
+        S.stats.composeMs = (S.stats.composeMs or 0)
+        swapBlock(S.job); S.job = nil; break
+      end
+    end
+  end
+  -- read object cells (one a frame at most)
+  for key in pairs(S.cellQueue) do
+    if clock() >= deadline then break end
+    S.cellQueue[key] = nil
+    local text = readFile(S.man.objects.dir .. 'o_' .. key .. '.ndjson')
+    local recs, bad = core.decodeLines(text, decodeJson)
+    if bad > 0 then S.errors = S.errors + bad end
+    local list = {}
+    for i, rec in ipairs(recs) do list[i] = { rec = rec } end
+    S.cellRecs[key] = { recs = list }
+    S.lastCheck = -1e9          -- plan again now that they are known
+    break
+  end
+  -- collision on / off
+  while #S.solidQ > 0 and clock() < deadline do
+    local e = table.remove(S.solidQ, 1)
+    e.solidQueued = false
+    local o = e.id and scenetree.findObjectById(e.id)
+    if o and e.solidWant ~= nil and e.solidWant ~= (e.solid or false) then
+      local ct = collisionFor(e.rec, e.solidWant)
+      pcall(function() o:setField('collisionType', 0, ct) end)
+      e.solid = e.solidWant
+      if ct ~= 'None' then wantReload(e.d < (speed * M.cfg.urgentS + 100)) else wantReload(false, true) end
+    end
+    e.solidWant = nil
+  end
+  -- creates, nearest first
+  local i = 1
+  while i <= #S.createQ and clock() < deadline do
+    local e = S.createQ[i]; i = i + 1
+    if e.queued and not e.id and not e.dropped then
+      local r = radius(e.rec.__k)
+      local solid = false
+      if COLLIDERS[e.rec.class] and r.collide then
+        solid = core.objDist(e.rec, x, y) <= core.collideRadius(r.collide, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
+      end
+      local ok, id = pcall(spawn, e.rec, solid)
+      if ok and id then
+        e.id = id; e.solid = solid and collisionFor(e.rec, true) ~= 'None'
+        S.stats.made = S.stats.made + 1; S.stats.objects = S.stats.objects + 1
+        if e.rec.class == 'DecalRoad' then S.roadsChanged = true end
+        if e.solid then wantReload(core.objDist(e.rec, x, y) < speed * M.cfg.urgentS + 100) end
+      else
+        S.errors = S.errors + 1
+        if not ok then log_('E', 'spawn ' .. tostring(e.rec.class) .. ' ' .. tostring(e.rec.name) .. ': ' .. tostring(id)) end
+      end
+      e.queued = false
+    end
+  end
+  if i > 1 then
+    local rest = {}
+    for k = i, #S.createQ do rest[#rest + 1] = S.createQ[k] end
+    S.createQ = rest
+  end
+  -- forest: drop, then fill the nearest unfilled
+  for key, fc in pairs(S.forestCells) do
+    if fc.drop then forestClear(fc); S.forestCells[key] = nil end
+  end
+  if clock() < deadline then
+    local best, bestD = nil, math.huge
+    for key, fc in pairs(S.forestCells) do
+      if not fc.filled then
+        if not fc.items then
+          local text = readFile(S.man.objects.forestDir .. 'f_' .. key .. '.ndjson')
+          local items, bad = core.decodeLines(text, decodeJson)
+          fc.items = items; S.errors = S.errors + bad
+        end
+        local i0, j0 = key:match('^(-?%d+)_(-?%d+)$')
+        local cx = S.fr.objX0 + (tonumber(i0) + 0.5) * S.fr.objCellM
+        local cy = S.fr.objY0 + (tonumber(j0) + 0.5) * S.fr.objCellM
+        local d = math.abs(cx - x) + math.abs(cy - y)
+        if d < bestD then best, bestD = fc, d end
+      end
+    end
+    if best then forestFill(best, deadline, clock) end
+  end
+  S.stats.lastWorkMs = clock()
+end
+
+-- ── navgraph (navgraph.lua) ─────────────────────────────────────────────────
+
+local function maybeNavgraph(speed)
+  if not M.cfg.navgraph or not S.roadsChanged then return end
+  local t = now()
+  if t - S.lastNav < M.cfg.navgraphEveryS then return end
+  if #S.createQ > 0 then return end          -- (wait for the roads near the car to be in)
+  S.lastNav = t; S.roadsChanged = false
+  local clock = newClock()
+  local ok, err = pcall(map.reset)
+  if not ok then S.errors = S.errors + 1; log_('E', 'map.reset: ' .. tostring(err)); return end
+  if be and be.queueAllObjectLua then be:queueAllObjectLua('mapmgr.requestMap()') end
+  S.stats.navMs = clock()
+end
+
+-- ── rebase: translation only (rebase.lua:99-110), off by default ──────────────
+
+local function rebase(x, y)
+  local c = S.fr.objCellM
+  local nox, noy = math.floor(x / c + 0.5) * c, math.floor(y / c + 0.5) * c
+  local dx, dy = nox - S.ox, noy - S.oy
+  if dx == 0 and dy == 0 then return end
+  log_('I', string.format('rebase by (%.0f, %.0f)', -dx, -dy))
+  -- everything made goes and is made again in the new frame
+  for _, c2 in pairs(S.cellRecs) do for _, e in ipairs(c2.recs) do if e.id then despawn(e.id); e.id = nil; e.solid = false end; e.queued = false; e.deleting = false; e.solidQueued = false end end
+  S.createQ, S.deleteQ, S.solidQ = {}, {}, {}
+  S.stats.objects = 0
+  for _, fc in pairs(S.forestCells) do forestClear(fc) end
+  S.forestCells = {}
+  for _, veh in ipairs(getAllVehicles and getAllVehicles() or {}) do
+    local p = veh:getPosition()
+    veh:setClusterPosRelRot(-1, p.x - dx, p.y - dy, p.z, 0, 0, 0, 1)
+    -- the vehicle's recovery points, in the old frame (rebase.lua:133-160, translation only)
+    pcall(veh.queueLuaCommand, veh, string.format([[
+local dx, dy = %.17g, %.17g
+local function map(pt) if type(pt) == 'table' and pt.pos then pt.pos = vec3(pt.pos.x - dx, pt.pos.y - dy, pt.pos.z) end end
+if recovery then local d = recovery.recoveryPoints; if d and d.head and d.tail then for i = d.head + 1, d.tail do map(d[i]) end end; map(recovery.homePoint) end]], dx, dy))
+  end
+  S.ox, S.oy = nox, noy
+  if S.block then composeNow(S.block.gx0, S.block.gy0) end
+  S.lastCheck = -1e9; S.roadsChanged = true; S.filling = true
+  wantReload(true)
+end
+
+-- ── hooks ────────────────────────────────────────────────────────────────────
+
+local function levelNameNow()
+  if core_levels and getMissionFilename then
+    local n = core_levels.getLevelName(getMissionFilename())
+    if n and n ~= '' then return n end
+  end
+  return nil
+end
+
+function M.onClientPostStartMission()
+  local name = levelNameNow()
+  if name then start(name) end
+end
+
+function M.onClientEndMission() S = nil end
+
+function M.onExtensionLoaded()
+  -- (loaded after the level started: a reload of this extension)
+  local name = scenetree and scenetree.MissionGroup and levelNameNow()
+  if name then start(name) end
+end
+
+function M.onUpdate(dtReal)
+  if not S then return end
+  local ok, err = pcall(function()
+    local x, y, z, vx, vy, speed = focus()
+    if speed < 1 then S.still = S.still + (dtReal or 0) else S.still = 0 end
+    -- the block: urgent moves at once, the rest a cell a step within the budget
+    if S.block then
+      local gx0, gy0, move, urgent = core.wantBlock(S.fr, S.block.gx0, S.block.gy0, x, y, vx, vy, M.cfg.blockLeadS, M.cfg.blockRecentreM, M.cfg.blockEdgeM)
+      if urgent and (not S.job or S.job.gx0 ~= gx0 or S.job.gy0 ~= gy0) then
+        S.job = nil; composeNow(gx0, gy0); S.stats.urgentSwaps = (S.stats.urgentSwaps or 0) + 1
+      elseif move and (not S.job or S.job.gx0 ~= gx0 or S.job.gy0 ~= gy0) then
+        S.job = core.newComposer(S.fr, gx0, gy0, cellAt)
+      end
+    else
+      local gx0, gy0 = core.blockCornerFor(S.fr, x, y)
+      composeNow(gx0, gy0)
+    end
+    if M.cfg.rebaseM > 0 and math.max(math.abs(x - S.ox), math.abs(y - S.oy)) > M.cfg.rebaseM then rebase(x, y) end
+    local t = now()
+    if t - S.lastCheck >= M.cfg.checkEveryS then S.lastCheck = t; plan(x, y, speed) end
+    S.filling = (t - S.started < 10) or (#S.createQ > 200)
+    work(core.budgetFor(M.cfg, speed, S.still, S.filling), x, y, speed)
+    maybeReload()
+    maybeNavgraph(speed)
+  end)
+  if not ok then
+    S.errors = (S.errors or 0) + 1
+    if (S.errors % 100) == 1 then log_('E', 'update: ' .. tostring(err)) end
+  end
+end
+
+-- ── console ──────────────────────────────────────────────────────────────────
+
+function M.status()
+  if not S then print('mapng_streamer: not a streamed level'); return nil end
+  local st = {
+    level = S.levelName, block = S.block, blockFile = S.blockFile, origin = { S.ox, S.oy },
+    objectCells = (function() local n = 0; for _ in pairs(S.cellRecs) do n = n + 1 end; return n end)(),
+    forestCells = (function() local n = 0; for _ in pairs(S.forestCells) do n = n + 1 end; return n end)(),
+    queued = { create = #S.createQ, delete = #S.deleteQ, solid = #S.solidQ }, errors = S.errors, stats = S.stats,
+    cfg = M.cfg, radii = M.radii,
+  }
+  if dump then dump(st) else print(st) end
+  return st
+end
+function M.set(k, v) M.cfg[k] = v; if k == 'hideBlock' and S then applyBlockRender(findBlock()) end; return M.cfg[k] end
+function M.setRadius(kind, load, collide)
+  M.radii[kind] = M.radii[kind] or {}
+  if load then M.radii[kind].load = load end
+  if collide ~= nil then M.radii[kind].collide = collide or nil end
+  if S then S.lastCheck = -1e9 end
+  return M.radii[kind]
+end
+function M.showBlock(on) return M.set('hideBlock', not on) end
+function M.reload() local n = S and S.levelName; if n then S = nil; start(n) end end
+-- (tests)
+M._core = core
+function M._state() return S end
+
+return M

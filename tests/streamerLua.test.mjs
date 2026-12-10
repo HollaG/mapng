@@ -1,0 +1,102 @@
+// The streamer mod's Lua (beamng/mapng_streamer) run under plain LuaJIT: its pure part against the JS package writer,
+// and a drive across a package with the engine faked (tests/lua/sim.lua). Skipped where luajit is not installed.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createStreamPackager, blockCornerFor, streamFrame, encodeGroundCell, composeBlock, decodeGroundCell, terBytes } from '../services/streamPackage.js';
+
+const REPO = path.resolve(new URL('..', import.meta.url).pathname);
+const hasLuajit = spawnSync('luajit', ['-v']).status === 0;
+const skip = hasLuajit ? false : 'luajit is not installed';
+
+function luaRun(code) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-lua-'));
+  const file = path.join(dir, 't.lua');
+  fs.writeFileSync(file, `package.path = '${REPO}/beamng/mapng_streamer/lua/ge/extensions/?.lua;' .. package.path\n${code}`);
+  try { return execFileSync('luajit', [file], { encoding: 'utf8' }); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('every streamer Lua file compiles', { skip }, () => {
+  for (const f of ['lua/ge/extensions/mapng/streamcore.lua', 'lua/ge/extensions/mapng/streamer.lua', 'scripts/mapng_streamer/modScript.lua']) {
+    execFileSync('luajit', ['-bl', path.join(REPO, 'beamng/mapng_streamer', f)], { stdio: 'ignore' });
+  }
+});
+
+test('the Lua block corner and composition match the package writer\'s', { skip }, () => {
+  const W = 1024; const H = 1024; const mpp = 2; const px = 64; const n = 256;
+  const fr = streamFrame(W, H, mpp);
+  const pts = [[0, 0], [-700.5, 333.2], [1000, -1000], [12.7, -511]];
+  const want = pts.map(([x, y]) => blockCornerFor(fr, x, y, n, px));
+  // cells: a slope with a hole
+  const cells = {};
+  for (let cj = 0; cj < 6; cj++) for (let ci = 0; ci < 6; ci++) {
+    const h = new Float32Array(px * px); const l = new Uint8Array(px * px);
+    for (let k = 0; k < px * px; k++) { h[k] = ci * 3.1 + cj * 0.7 + (k % px) * 0.01 + Math.floor(k / px) * 0.02; l[k] = (ci + cj) % 4; }
+    if (ci === 2 && cj === 1) h[100] = NaN;
+    cells[`${ci}_${cj}`] = encodeGroundCell(h, l, px).bytes;
+  }
+  delete cells['3_3'];
+  const enc = { zBase: -2, maxHeight: 64 };
+  const js = composeBlock({ n, gx0: 64, gy0: 0, px, cellAt: (i, j) => (cells[`${i}_${j}`] ? decodeGroundCell(cells[`${i}_${j}`]) : null), ...enc });
+  const jsTer = terBytes(n, js.q, js.layers, ['DefaultMaterial', 'Grass']);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-cells-'));
+  for (const [k, b] of Object.entries(cells)) fs.writeFileSync(path.join(dir, `g_${k}.bin`), b);
+  const out = path.join(dir, 'lua.ter');
+  const res = luaRun(`
+local core = require('mapng/streamcore')
+local fr = { W = ${W}, H = ${H}, mpp = ${mpp}, x0 = ${fr.xOf(0)}, yTop = ${fr.yOf(0)}, cellPx = ${px}, blockPx = ${n}, zBase = ${enc.zBase}, maxHeight = ${enc.maxHeight}, materials = { 'DefaultMaterial', 'Grass' } }
+for _, p in ipairs({ ${pts.map(([x, y]) => `{ ${x}, ${y} }`).join(', ')} }) do local a, b = core.blockCornerFor(fr, p[1], p[2]); io.write(a, ',', b, ';') end
+local function cellAt(i, j) local f = io.open('${dir}/g_' .. i .. '_' .. j .. '.bin', 'rb'); if not f then return nil end; local d = f:read('*all'); f:close(); return assert(core.parseCell(d)) end
+local job = core.newComposer(fr, 64, 0, cellAt)
+while not job:step() do end
+local f = io.open('${out}', 'wb'); f:write(job:bytes()); f:close()
+`);
+  assert.equal(res, want.map((c) => `${c.gx0},${c.gy0};`).join(''));
+  const luaTer = new Uint8Array(fs.readFileSync(out));
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(luaTer.length, jsTer.length);
+  let diff = 0; for (let i = 0; i < jsTer.length; i++) if (luaTer[i] !== jsTer[i]) diff++;
+  assert.equal(diff, 0, 'the Lua .ter equals the JS one byte for byte');
+});
+
+test('a drive across a package with the engine faked: things come and go with the car', { skip }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-sim-'));
+  try {
+    const put = (p, d) => { const f = path.join(root, p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, d); };
+    // a 4 x 4 km level at 2 m: 2048 px, cells of 256 px
+    const W = 2048; const H = 2048; const mpp = 2;
+    const pk = createStreamPackager({ put, levelName: 'sim', W, H, mpp, cellPx: 256, materials: ['DefaultMaterial', 'Grass'] });
+    pk.setSpawn([0, 0, 5]);
+    for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+      const size = 1024; const heights = new Float32Array(size * size);
+      for (let k = 0; k < heights.length; k++) heights[k] = 10 + (k % size) * 0.01;
+      await pk.addGround({ heights, layers: new Uint8Array(size * size).fill(1), chunk: { key: `${a}_${b}`, x0: a * 1024, y0: b * 1024, size, core: [a * 1024, b * 1024, a * 1024 + 1024, b * 1024 + 1024] }, dz: 0 });
+    }
+    // a building and a road every 200 m, trees every 100 m
+    for (let x = -1900; x <= 1900; x += 200) for (let y = -1900; y <= 1900; y += 200) {
+      const shape = `/levels/sim/chunks/k/b_${x}_${y}.dae`;
+      pk.addShapeBounds(shape, '<float_array id="Mesh1-position-array">-10 -10 0 10 10 12</float_array>');
+      pk.addObject({ class: 'TSStatic', name: `buildings_${x}_${y}`, shapeName: shape, position: [x, y, 10], collisionType: 'Collision Mesh' });
+      pk.addObject({ class: 'DecalRoad', name: `r_${x}_${y}`, material: 'asphalt', nodes: [[x, y + 30, 10, 6], [x + 150, y + 30, 10, 6]] });
+    }
+    for (let x = -1950; x <= 1950; x += 100) for (let y = -1950; y <= 1950; y += 100) pk.addForest({ type: 'tree_a', pos: [x, y, 10], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
+    pk.holdTerrainBlock({ class: 'TerrainBlock', name: 'theTerrain' });
+    const blk = pk.block();
+    put('levels/sim/art/terrains/terrain.ter', blk.ter);
+    put('levels/sim/art/forest/managedItemData.json', JSON.stringify({ tree_a: { class: 'TSForestItemData', shapeFile: '/x.dae' } }));
+    await pk.finish();
+    const r = spawnSync('luajit', [path.join(REPO, 'tests/lua/sim.lua'), root, 'sim', '0,0;1800,0;1800,1800;-1800,-1800', '--speed', '40'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+    const out = JSON.parse(r.stdout.trim().split('\n').pop());
+    assert.ok(out.swaps >= 3, `block swaps: ${out.swaps}`);
+    assert.equal(out.created, out.deleted);
+    assert.ok(out.maxLive < 400 * 2, `at most this many objects at once: ${out.maxLive}`);
+    assert.ok(out.items > 0 && out.items === out.itemsRemoved);
+    assert.ok(out.minInsideBlockM > 300, `the car stayed well inside the block: ${out.minInsideBlockM}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

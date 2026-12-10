@@ -12,6 +12,8 @@
 
 import { createChunkSceneStaging } from './chunkSceneStaging.js';
 import { PACK_LEVEL_DIR } from './buildingTexturePack.js';
+import { createStreamPackager } from './streamPackage.js';
+import { STREAMER_FILES, STREAMER_VERSION } from './streamerModFiles.generated.js';
 
 const LEVEL_WIDE = new Set(['TerrainBlock', 'LevelInfo', 'ScatterSky', 'TimeOfDay', 'CloudLayer', 'SkyBox', 'Sun', 'WaterPlane', 'SpawnSphere', 'CameraBookmark', 'BeamNGWorldIconsRenderer', 'CubemapData', 'Precipitation', 'Forest', 'ForestWindEmitter', 'GroundCover', 'TerrainMaterialSet', 'SFXEmitter']);
 const LINES = new Set(['DecalRoad', 'River', 'MeshRoad']);
@@ -247,8 +249,11 @@ export function moveObject(o, dx, dy, dz, key) {
  * relative to refMinHeight (the first chunk's lowest point unless given): a whole-level shift only, which no file
  * depends on. A level built in 442 pieces held all 442 chunk zips until the merge before this (a tester's road).
  */
-export function createChunkMerger(sink, levelName, { log = () => {}, bounds = null, levelInfo = null, refMinHeight = null, sizeM = null, scratch = null } = {}) {
+export function createChunkMerger(sink, levelName, { log = () => {}, bounds = null, levelInfo = null, refMinHeight = null, sizeM = null, scratch = null, stream = null } = {}) {
   const staged = scratch ? createChunkSceneStaging(scratch, sink.putStream) : null;
+  // A streamed level (services/streamPackage.js; stream: { W, H, mpp }): the chunks' objects, roads and forest items go
+  // to the stream package in cells, their ground to height cells; the scene keeps the level-wide objects only.
+  const packager = stream ? createStreamPackager({ put: (p, d) => sink.put(p, d), levelName, W: stream.W, H: stream.H, mpp: stream.mpp, scratch, log, materials: stream.materials || null, cellPx: stream.cellPx }) : null;
   const put = (path, data) => sink.put(path, data);
   const gathered = new Map();   // path -> lines (items, forest) or decal instances
   const materials = new Map();  // path -> merged object
@@ -276,6 +281,19 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
           // (the level's settings for the whole level, not the first chunk's: its view distance)
           .map((o) => (o.class === 'LevelInfo' && levelInfo ? { ...o, ...levelInfo } : o));
         const path = `levels/${levelName}/${rel}`;
+        if (packager) {
+          // (streamed: forest items and every object but the level-wide ones, the folders and the roads (joined across
+          // the seams first, at finish) go to the stream package)
+          if (isForest) { for (const it of lines) packager.addForest(it); objects += lines.length; continue; }
+          const keep = [];
+          for (const o of lines) {
+            if (o.class === 'TerrainBlock') { packager.holdTerrainBlock(o); continue; }
+            if (o.class === 'SpawnSphere' && Array.isArray(o.position)) packager.setSpawn(o.position);
+            if (o.class === 'SimGroup' || o.class === 'DecalRoad' || LEVEL_WIDE.has(o.class) || LEVEL_WIDE_NAMES.has(o.name)) keep.push(o);
+            else packager.addObject(o);
+          }
+          lines.length = 0; lines.push(...keep);
+        }
         if (staged) staged.addItems(path, lines, isItems);
         else {
           const list = gathered.get(path) || [];
@@ -331,7 +349,11 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       // files, and a level of many chunks held a copy in each): once, at the level root
       if (rel.startsWith('map_assets/official_assets/') || rel.startsWith(`${PACK_LEVEL_DIR}/`)) {
         const path = `levels/${levelName}/${rel}`;
-        if (!sink.has(path)) { await put(path, await f.async('uint8array')); assets++; }
+        if (!sink.has(path)) {
+          const bytes = await f.async('uint8array');
+          if (packager && rel.endsWith('.dae')) packager.addShapeBounds(path, new TextDecoder().decode(bytes));
+          await put(path, bytes); assets++;
+        }
         continue;
       }
       // level-wide files (info, terrain anchor, scripts, previews): from the first chunk, at the root
@@ -340,6 +362,8 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       // the root. Copied here first, the streamed zip kept it and refused the level's own: the level showed its first
       // chunk's report as if it were the level's)
       if (rel === 'export_report.md' || rel === 'export_report.txt') continue;
+      // (streamed: the level's terrain is the start block, written at finish)
+      if (packager && (rel === 'art/terrains/terrain.ter' || rel === 'terrain.terrain.json')) continue;
       if (levelWide) {
         if (first) {
           const isText = /\.(json|lua|txt|md)$/.test(rel);
@@ -352,10 +376,16 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       }
       // the chunk's own assets
       const path = `levels/${levelName}/chunks/${c.key}/${rel}`;
-      if (/\.(dae|json|lua|cs)$/.test(rel)) await put(path, rewritePaths(await f.async('string'), c.levelName, levelName, c.key));
+      if (/\.(dae|json|lua|cs)$/.test(rel)) {
+        const text = rewritePaths(await f.async('string'), c.levelName, levelName, c.key);
+        if (packager && rel.endsWith('.dae')) packager.addShapeBounds(path, text);
+        await put(path, text);
+      }
       else await put(path, await f.async('uint8array'));
       assets++;
     }
+    // (streamed: the chunk's ground in height cells, level z = height - the level's reference)
+    if (packager && c.ground) await packager.addGround({ ...c.ground, dz: -ref });
     log(`chunk ${c.key}: moved by (${dx.toFixed(1)}, ${dy.toFixed(1)}, ${dz.toFixed(2)}) m; ${objects} object line(s), ${assets} asset file(s)`);
     first = false; n++;
   }
@@ -404,8 +434,25 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
         lines.forEach((l, i) => { if (l.includes('"DecalRoad"')) { const o = JSON.parse(l); if (Array.isArray(o.nodes) && o.nodes.length >= 2) roads.push({ o, chunk: String(o.name).split('_c').at(-1), path, i }); } });
       }
       const { removed, joins, ambiguous, stepped, worstStep, steps } = joinSeamRoads(roads, undefined, undefined, staged?.roadGeometry);
-      if (staged) await staged.writeScene(levelName, removed);
-      else for (const r of roads) { const list = gathered.get(r.path); list[r.i] = removed.has(r.o) ? null : JSON.stringify(r.o); }
+      // (streamed: the level's TerrainBlock is the start block's, its heights the level's terrain.ter)
+      if (packager) {
+        const blk = packager.block();
+        if (blk.terrainBlock) {
+          const tbPath = `levels/${levelName}/main/MissionGroup/${blk.terrainBlock.__parent || 'level_objects'}/items.level.json`;
+          if (staged) staged.addItems(tbPath, [blk.terrainBlock], true);
+          else { const list = gathered.get(tbPath) || []; list.push(JSON.stringify(blk.terrainBlock)); gathered.set(tbPath, list); }
+        }
+        await put(`levels/${levelName}/art/terrains/terrain.ter`, blk.ter);
+        await put(`levels/${levelName}/terrain.terrain.json`, JSON.stringify({
+          binaryFormat: 'version(char), size(unsigned int), heightMap(heightMapSize * heightMapItemSize), layerMap(layerMapSize * layerMapItemSize), layerTextureMap(layerMapSize * layerMapItemSize), materialNames',
+          datafile: `/levels/${levelName}/art/terrains/terrain.ter`, heightMapItemSize: 2, heightMapSize: packager.blockPx ** 2,
+          heightmapImage: `/levels/${levelName}/art/terrains/terrain.terrainheightmap.png`, layerMapItemSize: 1, layerMapSize: packager.blockPx ** 2,
+          materials: blk.materials, size: packager.blockPx, version: 9,
+        }, null, 2));
+        log(`stream: the level's TerrainBlock is the physics block over the spawn (${packager.blockPx} x ${packager.blockPx} samples at ${stream.mpp} m, maxHeight ${blk.enc.maxHeight} m, at ${blk.position.map((v) => v.toFixed(1)).join(', ')}); the streamer moves it with the car`);
+      }
+      if (staged) await staged.writeScene(levelName, removed, packager ? (o) => packager.addObject(o) : null);
+      else for (const r of roads) { const list = gathered.get(r.path); list[r.i] = removed.has(r.o) ? null : (packager ? (packager.addObject(r.o), null) : JSON.stringify(r.o)); }
       for (const [path, lines] of gathered) if (path !== 'decals') gathered.set(path, lines.filter((l) => l !== null));
       log(`roads: ${roads.length} road piece(s) looked at; ${joins} pair(s) cut at a seam joined back into one road${ambiguous ? `; ${ambiguous} end(s) left as built, where more than two pieces meet (a junction on a seam)` : ''}; ${stepped ? `${stepped} pair(s) of ends at one place and NOT at one height (over 0.5 m, the worst ${worstStep.toFixed(2)} m): a step in the road at a seam` : 'no two ends at one place stand at different heights'}`);
       for (const st of steps.slice(0, 12)) log(`roads: step of ${st.dz.toFixed(2)} m at (${st.x.toFixed(0)}, ${st.y.toFixed(0)}) between ${st.a} and ${st.b}`);
@@ -416,6 +463,12 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       else await put(path, linesBytes(lines));
     }
     for (const [path, obj] of materials) await put(path, JSON.stringify(obj, null, 2));
+    if (packager) {
+      await packager.finish({ putStream: sink.putStream || null });
+      // (the streamer itself, at the zip's root as any mod's Lua: the level carries the streamer it was made for)
+      for (const [p, text] of Object.entries(STREAMER_FILES)) await put(p, text);
+      log(`stream: the streamer mod ${STREAMER_VERSION} (${Object.keys(STREAMER_FILES).length} files) put in the level's zip: ${Object.keys(STREAMER_FILES).join(', ')}`);
+    }
   }
   return { add, finish };
 }

@@ -1,0 +1,7 @@
+{
+  "name": "mapng_streamer",
+  "title": "MapNG streamer",
+  "version": "0.1.0",
+  "description": "Loads a streamed MapNG level's content round the car (docs/streaming/README.md in the MapNG repository). Does nothing in other levels.",
+  "license": "Same as MapNG. Techniques after BeamNG.Earth (MIT, github.com/TecnaGamer/BeamNG.Earth); no code copied."
+}

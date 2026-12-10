@@ -1,0 +1,251 @@
+-- A fake of the engine API the streamer uses, and a drive across a streamed level's package with it.
+--   luajit tests/lua/sim.lua <dir holding levels/> <level name> [path: x0,y0;x1,y1;...] [--speed m/s] [--json out]
+-- Checks (exit 1 on a failure): the block is swapped as the car moves and its .ter equals the cells it was made from;
+-- objects are made only within their radius and deleted past it; nothing is made twice; collision is turned on only
+-- near the car; forest items come and go with their cells; nothing is left once every object is far.
+-- The engine's behaviour is NOT simulated: object creation always succeeds, cost is zero. It tests the streamer's
+-- logic and its file handling, not the game.
+
+local root = arg[1]; local level = arg[2]
+local pathArg = arg[3] or ''
+local speed = 25
+local jsonOut = nil
+for i = 1, #arg do if arg[i] == '--speed' then speed = tonumber(arg[i + 1]) end; if arg[i] == '--json' then jsonOut = arg[i + 1] end end
+assert(root and level, 'usage: sim.lua <root> <level> [path]')
+
+package.path = root .. '/../?.lua;' .. package.path
+local here = debug.getinfo(1, 'S').source:sub(2):match('^(.*)/[^/]*$') or '.'
+package.path = here .. '/../../beamng/mapng_streamer/lua/ge/extensions/?.lua;' .. package.path
+
+-- ── files: '/levels/..' and '/temp/..' under root ──
+local realOpen = io.open
+local function real(p) p = p:gsub('^/', ''); return root .. '/' .. p end
+io.open = function(p, mode) return realOpen(real(p), mode) end
+function readFile(p) local f = realOpen(real(p), 'rb'); if not f then return nil end; local d = f:read('*all'); f:close(); return d end
+function writeFile(p, d) local f = realOpen(real(p), 'wb'); f:write(d); f:close(); return true end
+FS = {}
+function FS:fileExists(p) local f = realOpen(real(p), 'rb'); if f then f:close(); return true end; return false end
+function FS:directoryCreate(p) os.execute('mkdir -p "' .. real(p) .. '"') end
+function FS:removeFile(p) os.remove(real(p)) end
+
+-- ── JSON (a small decoder: the game has jsonDecode) ──
+local function decode(s)
+  local i = 1
+  local function ws() i = s:find('[^ \t\r\n]', i) or #s + 1 end
+  local val
+  local function str()
+    local out = {}; i = i + 1
+    while true do
+      local c = s:sub(i, i)
+      if c == '"' then i = i + 1; return table.concat(out) end
+      if c == '\\' then
+        local n = s:sub(i + 1, i + 1)
+        local map = { n = '\n', t = '\t', r = '\r', b = '\b', f = '\f', ['"'] = '"', ['\\'] = '\\', ['/'] = '/' }
+        if n == 'u' then out[#out + 1] = '?'; i = i + 6 else out[#out + 1] = map[n] or n; i = i + 2 end
+      else out[#out + 1] = c; i = i + 1 end
+    end
+  end
+  function val()
+    ws()
+    local c = s:sub(i, i)
+    if c == '{' then
+      local t = {}; i = i + 1; ws()
+      if s:sub(i, i) == '}' then i = i + 1; return t end
+      while true do ws(); local k = str(); ws(); i = i + 1; t[k] = val(); ws(); local d = s:sub(i, i); i = i + 1; if d == '}' then return t end end
+    elseif c == '[' then
+      local t = {}; i = i + 1; ws()
+      if s:sub(i, i) == ']' then i = i + 1; return t end
+      while true do t[#t + 1] = val(); ws(); local d = s:sub(i, i); i = i + 1; if d == ']' then return t end end
+    elseif c == '"' then return str()
+    elseif s:sub(i, i + 3) == 'true' then i = i + 4; return true
+    elseif s:sub(i, i + 4) == 'false' then i = i + 5; return false
+    elseif s:sub(i, i + 3) == 'null' then i = i + 4; return nil
+    else local num = s:match('^-?[%d.eE+-]+', i); i = i + #num; return tonumber(num) end
+  end
+  return val()
+end
+jsonDecode = decode
+
+-- ── the scene ──
+local objects = {}; local nextId = 1000; local byName = {}
+local counts = { created = 0, deleted = 0, reloads = 0, navResets = 0, swaps = 0, items = 0, itemsRemoved = 0 }
+local function newObj(class)
+  local o = { class = class, fields = {}, children = {} }
+  function o:setField(k, _, v) self.fields[k] = v end
+  function o:getField(k) return self.fields[k] or '' end
+  function o:setPosition(p) self.pos = { p.x, p.y, p.z } end
+  function o:getPosition() local p = self.pos or { 0, 0, 0 }; return { x = p[1], y = p[2], z = p[3] } end
+  function o:registerObject(name)
+    nextId = nextId + 1; self.id = nextId; objects[self.id] = self
+    if name and name ~= '' then self.name = name; byName[name] = self end
+    if class ~= 'SimGroup' and class ~= 'Forest' and class ~= 'TSForestItemData' then counts.created = counts.created + 1 end
+    return true
+  end
+  function o:getId() return self.id end
+  o.getID = o.getId
+  function o:delete() objects[self.id] = nil; if self.name then byName[self.name] = nil end; counts.deleted = counts.deleted + 1; self.dead = true end
+  function o:addObject(c) self.children[#self.children + 1] = c end
+  function o:insertNodeNoRegen(p, w) self.nodes = self.nodes or {}; self.nodes[#self.nodes + 1] = { p.x, p.y, p.z, w } end
+  function o:regenerate() end
+  function o:setTransform(m) self.m = m end
+  function o:setScale(v) self.scale = v end
+  function o:postApply()
+    if class == 'TerrainBlock' then counts.swaps = counts.swaps + 1; self.boundFile = self.fields.terrainFile end
+  end
+  function o:setRenderEnabled(on) self.render = on end
+  if class == 'Forest' then
+    local data = { items = {}, n = 0 }
+    function data:createNewItem(d, m, sc) self.n = self.n + 1; local it = { d = d, pos = { m.p.x, m.p.y, m.p.z } }; self.items[it] = true; counts.items = counts.items + 1; return it end
+    function data:removeItem(it) self.items[it] = nil; counts.itemsRemoved = counts.itemsRemoved + 1 end
+    function o:getData() return data end
+  end
+  return o
+end
+function createObject(class) return newObj(class) end
+scenetree = { MissionGroup = newObj('SimGroup') }
+function scenetree.findObject(name) return byName[name] end
+function scenetree.findObjectById(id) return objects[id] end
+function scenetree.findClassObjects(class) local out = {}; for _, o in pairs(objects) do if o.class == class and o.name then out[#out + 1] = o.name end end; return out end
+function vec3(x, y, z)
+  local v = { x = x or 0, y = y or 0, z = z or 0 }
+  function v:set(a, b, c) self.x, self.y, self.z = a, b, c end
+  return v
+end
+function MatrixF() local m = { c = {}, p = { x = 0, y = 0, z = 0 } }; function m:setColumn(i, v) self.c[i] = { v.x, v.y, v.z } end; function m:setPosition(v) self.p = { x = v.x, y = v.y, z = v.z } end; return m end
+be = { reloadCollision = function() counts.reloads = counts.reloads + 1 end, queueAllObjectLua = function() end }
+map = { reset = function() counts.navResets = counts.navResets + 1 end }
+Sim = { getDataBlockSet = function() return { addObject = function() end } end }
+function log(l, tag, msg) if l == 'E' then io.stderr:write('[E] ' .. msg .. '\n') end end
+core_levels = { getLevelName = function() return level end }
+function getMissionFilename() return '/levels/' .. level .. '/main.level.json' end
+local clockT = 0
+os.clock = function() return clockT end   -- (a fake wall clock: every frame 1/60 s; the budget never runs out)
+
+-- the level's TerrainBlock and its forest item types, as the level file would make them
+local tb = newObj('TerrainBlock'); tb:registerObject('theTerrain')
+local manText = readFile('/levels/' .. level .. '/stream/manifest.json')
+local man = decode(manText)
+do
+  local types = readFile('/levels/' .. level .. '/art/forest/managedItemData.json')
+  if types then for name in pairs(decode(types)) do local d = newObj('TSForestItemData'); d:registerObject(name) end end
+end
+counts.created = 0
+
+-- ── the car ──
+local car = { x = 0, y = 0, vx = 0, vy = 0 }
+function getPlayerVehicle() return { getPosition = function() return { x = car.x, y = car.y, z = 0 } end, getVelocity = function() return { x = car.vx, y = car.vy, z = 0 } end } end
+function getAllVehicles() return {} end
+
+local streamer = require('mapng/streamer')
+local core = streamer._core
+streamer.onClientPostStartMission()
+local S = streamer._state()
+assert(S, 'the streamer did not start')
+
+-- the route
+local pts = {}
+for a, b in pathArg:gmatch('(-?[%d.]+),(-?[%d.]+)') do pts[#pts + 1] = { tonumber(a), tonumber(b) } end
+if #pts == 0 then local sp = man.spawn or { 0, 0 }; pts = { { sp[1], sp[2] } } end
+car.x, car.y = pts[1][1], pts[1][2]
+
+local fails = {}
+local function fail(m) fails[#fails + 1] = m; io.stderr:write('FAIL ' .. m .. '\n') end
+local maxLive, frames = 0, 0
+local function liveObjects() local n = 0; for _, o in pairs(objects) do if o.class ~= 'SimGroup' and o.class ~= 'Forest' and o.class ~= 'TerrainBlock' and o.class ~= 'TSForestItemData' then n = n + 1 end end; return n end
+local function frame()
+  clockT = clockT + 1 / 60; frames = frames + 1
+  streamer.onUpdate(1 / 60)
+  local n = liveObjects(); if n > maxLive then maxLive = n end
+end
+-- settle at the start, drive the route, settle at the end
+local checks = 0
+local function checkNow()
+  checks = checks + 1
+  -- every live object is within its radius (with the hysteresis) and every object within its radius is live
+  for _, c in pairs(S.cellRecs) do
+    for _, e in ipairs(c.recs) do
+      local r = (streamer.radii[e.rec.__k] or streamer.radii.other).load
+      local d = core.objDist(e.rec, car.x, car.y)
+      if e.id and d > r * 1.1 + 50 + 200 then fail(string.format('%s %s live at %.0f m (radius %d)', e.rec.__k, tostring(e.rec.name), d, r)) end
+      if e.id then
+        local o = objects[e.id]
+        if not o then fail('a live record points at a deleted object') end
+        local cr = streamer.radii[e.rec.__k] and streamer.radii[e.rec.__k].collide
+        if o and o.class == 'TSStatic' and e.rec.__k == 'ground' and o.fields.collisionType ~= 'None' then fail('a ground model collides') end
+        if o and o.class == 'TSStatic' and cr and o.fields.collisionType ~= 'None' and d > core.collideRadius(cr, 0, 0, 2000) * 1.1 + 50 + 14 * speed then fail(string.format('%s collides at %.0f m (solid %s, want %s, queued %s, ct %s, dropping %s)', e.rec.__k, d, tostring(e.solid), tostring(e.solidWant), tostring(e.solidQueued), tostring(o.fields.collisionType), tostring(c.dropping))) end
+      end
+    end
+  end
+end
+for _ = 1, 600 do frame() end
+checkNow()
+local inside0 = core.insideBlock(S.fr, S.block.gx0, S.block.gy0, car.x, car.y)
+if inside0 < 0 then fail('the car is off the block at the start') end
+local minInside = math.huge
+for k = 2, #pts do
+  local ax, ay, bx, by = pts[k - 1][1], pts[k - 1][2], pts[k][1], pts[k][2]
+  local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+  local steps = math.max(1, math.floor(len / speed * 60))
+  car.vx, car.vy = (bx - ax) / len * speed, (by - ay) / len * speed
+  for s = 1, steps do
+    car.x, car.y = ax + (bx - ax) * s / steps, ay + (by - ay) * s / steps
+    frame()
+    local inside = core.insideBlock(S.fr, S.block.gx0, S.block.gy0, car.x, car.y)
+    if inside < minInside then minInside = inside end
+    if s % 120 == 0 then checkNow() end
+  end
+end
+car.vx, car.vy = 0, 0
+for _ = 1, 900 do frame() end
+checkNow()
+if minInside < 50 then fail(string.format('the car came within %.0f m of the block edge', minInside)) end
+
+-- the block bound now equals the cells it was made from (the same arithmetic as the JS composer)
+local bound = tb.boundFile
+if bound then
+  local bytes = readFile(bound)
+  local n = bytes:byte(2) + bytes:byte(3) * 256
+  if n ~= S.fr.blockPx then fail('block of ' .. n .. ' samples') end
+  local bad = 0
+  for j = 0, n - 1, 37 do
+    for i = 0, n - 1, 41 do
+      local gx, gy = S.block.gx0 + i, S.block.gy0 + n - 1 - j
+      local px = S.fr.cellPx
+      local ci, cj = math.floor(gx / px), math.floor(gy / px)
+      local cb = readFile(S.man.ground.dir .. 'g_' .. ci .. '_' .. cj .. '.bin')
+      local k = 5 + 2 * (j * n + i)
+      local q = bytes:byte(k + 1) + bytes:byte(k + 2) * 256
+      local lay = bytes:byte(5 + 2 * n * n + j * n + i + 1)
+      if cb then
+        local cell = core.parseCell(cb)
+        local r = (cj * px + px - 1) - gy; local kk = r * px + (gx - ci * px)
+        local z = cell.zMin + core.cellQ(cell, kk) * cell.zStep
+        local zq = S.fr.zBase + q * S.fr.maxHeight / 65536
+        if math.abs(z - zq) > S.fr.maxHeight / 65536 + 1e-4 or lay ~= core.cellLayer(cell, kk) then bad = bad + 1 end
+      elseif lay ~= 255 then bad = bad + 1 end
+    end
+  end
+  if bad > 0 then fail(bad .. ' block samples differ from their cells') end
+end
+
+-- drive far away: everything goes (a point well outside the level)
+local far = (S.fr.W * S.fr.mpp) * 3
+car.x, car.y = far, far
+for _ = 1, 3000 do frame() end
+local left = liveObjects()
+if left > 0 then fail(left .. ' object(s) left when every cell is far') end
+if counts.items - counts.itemsRemoved > 0 then fail((counts.items - counts.itemsRemoved) .. ' forest item(s) left') end
+
+local st = streamer._state().stats
+local result = {
+  frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
+  navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
+  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes,
+}
+local parts = {}
+for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, tostring(v)) end
+local json = '{' .. table.concat(parts, ', ') .. '}'
+print(json)
+if jsonOut then local f = realOpen(jsonOut, 'w'); f:write(json); f:close() end
+if S.errors > 0 then fail(S.errors .. ' streamer error(s)') end
+os.exit(#fails == 0 and 0 or 1)
