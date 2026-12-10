@@ -83,14 +83,32 @@ test('a drive across a package with the engine faked: things come and go with th
       pk.addObject({ class: 'DecalRoad', name: `r_${x}_${y}`, material: 'asphalt', nodes: [[x, y + 30, 10, 6], [x + 150, y + 30, 10, 6]] });
     }
     for (let x = -1950; x <= 1950; x += 100) for (let y = -1950; y <= 1950; y += 100) pk.addForest({ type: 'tree_a', pos: [x, y, 10], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
+    for (let x = -1990; x <= 1990; x += 20) for (let y = -1990; y <= 1990; y += 20) pk.addForest({ type: 'mapng_grass_grass_0', pos: [x, y, 10], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
     pk.holdTerrainBlock({ class: 'TerrainBlock', name: 'theTerrain' });
     const blk = pk.block();
     put('levels/sim/art/terrains/terrain.ter', blk.ter);
-    put('levels/sim/art/forest/managedItemData.json', JSON.stringify({ tree_a: { class: 'TSForestItemData', shapeFile: '/x.dae' } }));
-    await pk.finish();
-    const r = spawnSync('luajit', [path.join(REPO, 'tests/lua/sim.lua'), root, 'sim', '0,0;1800,0;1800,1800;-1800,-1800', '--speed', '40'], { encoding: 'utf8' });
+    put('levels/sim/art/forest/managedItemData.json', JSON.stringify({ tree_a: { class: 'TSForestItemData', shapeFile: '/x.dae' }, mapng_grass_grass_0: { class: 'TSForestItemData', shapeFile: '/g.dae' } }));
+    const { manifest } = await pk.finish();
+    assert.equal(manifest.counts.grass, 200 * 200);
+    const drive = (route, ...more) => {
+      const r = spawnSync('luajit', [path.join(REPO, 'tests/lua/sim.lua'), root, 'sim', route, '--speed', '40', '--trace', path.join(root, 't.ndjson'), ...more], { encoding: 'utf8' });
+      return { r, out: JSON.parse(r.stdout.trim().split('\n').pop() || '{}'), trace: fs.readFileSync(path.join(root, 't.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+    };
+    const { r, out, trace } = drive('0,0;1800,0;1800,1800;-1800,-1800');
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-    const out = JSON.parse(r.stdout.trim().split('\n').pop());
+    // (grass every 20 m within 150 m: ~180 clumps; a 128 m cell's 41 more at most each side; trees within 900 m ~250)
+    const most = Math.max(...trace.map((t) => t.items));
+    assert.ok(most < 2500, `forest items at once: ${most}`);
+    // a teleport, then rebases every 700 m: all made again in the new frame, nothing left behind
+    const jumped = drive('0,0;-1500,0;!1500,1500;1500,-1500', '--set', 'rebaseM=700');
+    assert.equal(jumped.r.status, 0, `${jumped.r.stdout}\n${jumped.r.stderr}`);
+    assert.ok(jumped.out.vehicleMoves >= 3, `rebases: ${jumped.out.vehicleMoves}`);
+    // a cell file cut short (a text-mode read): one error named, a hole, the drive goes on
+    const cell = path.join(root, 'levels/sim/stream/ground/g_3_3.bin');
+    fs.writeFileSync(cell, fs.readFileSync(cell).subarray(0, 1000));
+    const cut = drive('0,0;800,0');
+    assert.match(cut.r.stderr, /ground cell 3_3: 1000 bytes, 196624 expected/);
+    assert.equal(cut.out.errors, 1);
     assert.ok(out.swaps >= 3, `block swaps: ${out.swaps}`);
     assert.equal(out.created, out.deleted);
     assert.ok(out.maxLive < 400 * 2, `at most this many objects at once: ${out.maxLive}`);

@@ -20,6 +20,7 @@ export const STREAM_FORMAT = 'mapng-stream';
 export const STREAM_VERSION = 1;
 export const GROUND_CELL_PX = 256;     // divides the chunks' core (1792 = 7 x 256), so a cell is in one chunk's core
 export const OBJECT_CELL_M = 512;
+export const GRASS_CELL_M = 128;     // (grass is loaded within ~150 m: a finer grid)
 export const GROUND_CELL_MAGIC = 'MNGC';
 export const GROUND_CELL_HEADER = 16;
 export const HOLE = 255;               // a terrain layer value: no ground (exportTer.js, Terrain-Files.md)
@@ -40,6 +41,9 @@ export const STREAM_RADII = {
   light: { load: 450, collide: null },
   prop: { load: 600, collide: 250 },
   forest: { load: 900, collide: 250 },
+  // (MapNG's grass clumps, Forest items too, culled on screen at ~100 m by their own sizes: beamngStageObjects.js. In
+  // a real 2.6 km test level 97 % of the forest items, 1.1 million; within the trees' 900 m that was a million live)
+  grass: { load: 150, collide: null },
   other: { load: 1000, collide: 350 },
 };
 
@@ -141,6 +145,9 @@ export function objectBounds(o, shapeBounds = null, pad = 5) {
   const ex = o?.class === 'WaterBlock' ? Math.max(Math.abs(sc[0]), Math.abs(sc[1])) : pad * Math.max(1, Math.abs(sc[0] || 1), Math.abs(sc[1] || 1));
   return [p[0] - ex, p[1] - ex, (p[2] || 0) - pad, p[0] + ex, p[1] + ex, (p[2] || 0) + pad].map(round2);
 }
+
+/** A grass clump (beamngStageObjects.js grass clumps: item types mapng_grass_<kind>_<n>), not a tree or a prop. */
+export const isGrassItem = (item) => /^mapng_grass_/.test(String(item?.type || ''));
 
 /** The level's frame for the stream: W x H px at mpp; level x of global column gx, y of global row gy. */
 export function streamFrame(W, H, mpp) {
@@ -320,9 +327,10 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
   let zLo = Infinity; let zHi = -Infinity;
   const pendingMem = [];
   const forestMem = new Map();
-  const counts = { objects: 0, forest: 0, ground: 0, kinds: {} };
+  const counts = { objects: 0, forest: 0, grass: 0, ground: 0, kinds: {} };
   let terrainBlock = null; let spawn = null; let blockMemo = null;
   const cellsIndex = new Map();       // "i_j" -> { o, f, ext }
+  const grassIndex = new Map();       // "i_j" (GRASS_CELL_M cells) -> clumps
 
   // (lines to the scratch in batches: one append per object was a write per object)
   const batches = new Map(); let buffered = 0;
@@ -375,12 +383,17 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
       counts.objects++;
     },
     addForest(item) {
-      const [i, j] = objectCellOf(frame, item.pos[0], item.pos[1]);
+      // (grass clumps a layer of their own, on a finer grid, loaded only near the car: isGrassItem)
+      const grass = isGrassItem(item);
+      const [i, j] = grass
+        ? [Math.floor((item.pos[0] - frame.objX0) / GRASS_CELL_M), Math.floor((item.pos[1] - frame.objY0) / GRASS_CELL_M)]
+        : objectCellOf(frame, item.pos[0], item.pos[1]);
       const key = `${i}_${j}`;
       const line = JSON.stringify(item);
-      if (scratch) stage(`stream forest ${key}`, line);
-      else { const l = forestMem.get(key) || []; l.push(line); forestMem.set(key, l); }
-      cellIndex(key).f++; counts.forest++;
+      const layer = grass ? 'grass' : 'forest';
+      if (scratch) stage(`stream ${layer} ${key}`, line);
+      else { const k2 = `${layer} ${key}`; const l = forestMem.get(k2) || []; l.push(line); forestMem.set(k2, l); }
+      if (grass) { grassIndex.set(key, (grassIndex.get(key) || 0) + 1); counts.grass++; } else { cellIndex(key).f++; counts.forest++; }
     },
     async finish({ putStream = null } = {}) {
       // objects: bounds, kind, cell
@@ -416,7 +429,11 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
       };
       for (const [key, c] of cellsIndex) {
         if (c.o) { if (buckets) await put(`${base}/objects/o_${key}.ndjson`, `${buckets.get(key).join('\n')}\n`); else await writeLines(`${base}/objects/o_${key}.ndjson`, `stream cell ${key}`); }
-        if (c.f) { if (!scratch) await put(`${base}/forest/f_${key}.ndjson`, `${forestMem.get(key).join('\n')}\n`); else await writeLines(`${base}/forest/f_${key}.ndjson`, `stream forest ${key}`); }
+        if (c.f) { if (!scratch) await put(`${base}/forest/f_${key}.ndjson`, `${forestMem.get(`forest ${key}`).join('\n')}\n`); else await writeLines(`${base}/forest/f_${key}.ndjson`, `stream forest ${key}`); }
+      }
+      for (const key of grassIndex.keys()) {
+        if (!scratch) await put(`${base}/grass/r_${key}.ndjson`, `${forestMem.get(`grass ${key}`).join('\n')}\n`);
+        else await writeLines(`${base}/grass/r_${key}.ndjson`, `stream grass ${key}`);
       }
       const { enc, gx0, gy0, ter, position, fromCells } = this.block();
       const manifest = {
@@ -431,12 +448,13 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
           cellM: OBJECT_CELL_M, x0: frame.objX0, y0: frame.objY0, dir: `/${base}/objects/`, forestDir: `/${base}/forest/`,
           cells: Object.fromEntries([...cellsIndex].sort().map(([k, c]) => [k, c])),
         },
+        grass: { cellM: GRASS_CELL_M, x0: frame.objX0, y0: frame.objY0, dir: `/${base}/grass/`, cells: Object.fromEntries([...grassIndex].sort()) },
         radii: STREAM_RADII,
         spawn,
         counts,
       };
       await put(`${base}/manifest.json`, JSON.stringify(manifest, null, 1));
-      log(`stream: ${counts.objects} object(s) in ${[...cellsIndex.values()].filter((c) => c.o).length} cell(s) of ${OBJECT_CELL_M} m (${Object.entries(counts.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}); ${counts.forest} forest item(s); ${counts.ground} ground cell(s); ${unknownShapes ? `${unknownShapes} shape(s) with no bounds read (their position, padded, stands for them)` : 'every shape\'s bounds read'}; height encoding zBase ${enc.zBase} m, maxHeight ${enc.maxHeight} m (${(enc.maxHeight / 65536 * 1000).toFixed(2)} mm a step); the start block at (${position.map((v) => v.toFixed(1)).join(', ')}) from ${fromCells} cell(s)`);
+      log(`stream: ${counts.objects} object(s) in ${[...cellsIndex.values()].filter((c) => c.o).length} cell(s) of ${OBJECT_CELL_M} m (${Object.entries(counts.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}); ${counts.forest} tree and prop item(s), ${counts.grass} grass clump(s) (a layer of its own, loaded within ${STREAM_RADII.grass.load} m); ${counts.ground} ground cell(s); ${unknownShapes ? `${unknownShapes} shape(s) with no bounds read (their position, padded, stands for them)` : 'every shape\'s bounds read'}; height encoding zBase ${enc.zBase} m, maxHeight ${enc.maxHeight} m (${(enc.maxHeight / 65536 * 1000).toFixed(2)} mm a step); the start block at (${position.map((v) => v.toFixed(1)).join(', ')}) from ${fromCells} cell(s)`);
       return { manifest, ter };
     },
     /**

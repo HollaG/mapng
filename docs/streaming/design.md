@@ -72,7 +72,10 @@ BeamNG.Earth builds its meshes live in a Python/Rust server and only pre-bakes r
    centre, at once when within 0.15 of its width of the edge (follow.lua's 1 km block commits at 192 m).
 5. **Objects in 512 m cells, each with its bounds**: the export reads every model's bounds as it writes it, so the
    game decides per object, without opening the model, whether it is in reach. Radii per kind (manifest `radii`):
-   ground 3 km, buildings 1.8 km, bridges 2.5 km, roads 1.5 km, trees 900 m, props 600 m, lights 450 m.
+   ground 3 km, buildings 1.8 km, bridges 2.5 km, roads 1.5 km, trees 900 m, props 600 m, lights 450 m, grass
+   150 m. **Grass clumps are a layer of their own** on a 128 m grid (`stream/grass/`): in a real 2.6 km level they
+   were 97 % of the forest items (1.09 million); within the trees' 900 m a million were live at once in the
+   fake-engine drive, 51 thousand with their own 150 m (MapNG culls them on screen at ~100 m anyway).
 6. **Collision only near the car**: buildings, bridges, sidewalks, rails, props start render-only and get their own
    collision type when within their collide radius (350 m; bridges 800 m; or 14 s of driving), with one throttled
    `be:reloadCollision` for many changes (roads.lua's rules).
@@ -99,7 +102,10 @@ merged level).
 - `stream/objects/o_<i>_<j>.ndjson`: one object a line, as in `items.level.json`, in level coordinates, plus `__b`
   (bounds [x0, y0, z0, x1, y1, z1]) and `__k` (kind). Cell by the middle of the bounds; `ext` says how far its
   objects reach past the cell.
-- `stream/forest/f_<i>_<j>.ndjson`: forest items as in `*.forest4.json` (type, pos, rotationMatrix, scale).
+- `stream/forest/f_<i>_<j>.ndjson`: forest items as in `*.forest4.json` (type, pos, rotationMatrix, scale), grass
+  clumps (`mapng_grass_*` types) left out:
+- `stream/grass/r_<i>_<j>.ndjson`: the grass clumps, in 128 m cells (manifest `grass` {cellM, x0, y0, dir, cells
+  {key: count}}).
 - `art/terrains/terrain.ter`: the physics block over the spawn (1024², the level-wide encoding), so the car spawns
   on real ground before the streamer runs; the level's TerrainBlock points at it with `squareSize` = mpp.
 
@@ -202,6 +208,14 @@ times while driving at 50 / 100 / 150 km/h, block swap and collision rebuild tim
 memory from the task manager, a drive across a chunk seam and a bridge, the road switches, rebase at 20+ km; then the
 whole of Singapore at 2 m/px, then 1 m/px.
 
+## 10b. Open decision: how dense the grass is in a streamed level
+
+A chunked export spreads MapNG's level-wide cap of 1.5 million grass clumps over the whole level
+(chunkedExport.js, grassClumps.js GRASS_CLUMP_MAX_INSTANCES): a 2.6 km test level got 0.17 a m² (1.09 million), all
+of Singapore (~2,500 km²) would get ~0.0006 a m², i.e. almost no grass. A streamed level only ever holds the grass
+within 150 m, so the cap could be a density instead (say 0.05-0.2 a m²) at the cost of disk (~45 bytes a clump zipped:
+0.1 a m² over 300 km² of grass is ~1.4 GB) and export time. Left as it is until measured in the game and decided.
+
 ## 11. What was tested here, and what was not
 
 Tested in this container (2026-12-10):
@@ -211,6 +225,22 @@ Tested in this container (2026-12-10):
 - scripts/streaming/checkPackage.mjs on a 2 km 2 m/px and a 3.6 km 1 m/px export (real chunk size, the desktop's
   disk-staged merge): the physics cells within 1 mm of every drawn ground vertex (2.1 M at 1 m), the start block
   within one height step of its cells, every object with bounds and kind.
+
+- **MapNG's real Generate and Export** (scripts/streaming/realChunked.mjs: services/terrain.js fetchTerrainData,
+  chunked, then exportBeamNGLevel with streamPackage, the desktop runner's shims), on real Singapore OSM (Holland
+  Village / Farrer Road, 51 k nodes, 45 bridges, from the OSM API: Overpass was down) and the app's default elevation
+  and satellite sources, 2.56 km at 1 m/px in 4 chunks of 2048 px: 4 min 21 s, 444 MB; 19,361 objects (8,579
+  roads, 3,273 buildings, 23 bridges), 21,872 trees and props, 1.09 million grass clumps, 100 ground cells. The
+  physics cells within 0.4 mm of 2.5 M drawn ground vertices; MapNG's level lint (scripts/lintLevel.mjs, now reading
+  a streamed level's objects and forest too) 0 errors, 0 warnings over all 21,075 objects and 1.1 M forest items; a
+  fake-engine drive: 0 errors, up to 13,047 objects (8,304 roads) and 51,305 forest + grass items at once, 672
+  colliding. One road step of 1.04 m at a chunk seam (Farrer Road), from the chunked export itself, not the stream.
+- **LuaJIT timings** (tests/lua/bench.lua, this container's CPU): a 1024² block composed in 3.1 ms (2048²: 10.5 ms),
+  its .ter bytes 0.4 ms; with the JIT off a cell took 15 ms, so the composer now works in slices of 32 rows (1.3 ms
+  the slowest step with no JIT); the plan's distance tests 1.3 ms for 50,000 objects.
+- **Edge cases** in the fake-engine drive: a teleport across the level, a rebase every 600 m (10 rebases, every object
+  at its place in the new frame), 80 m/s (the car never under 204 m from the 1 km block's edge), a cell file cut
+  short (one error naming it, a hole, the drive goes on).
 
 Not tested (needs the game): everything the engine does. Section 9's risks, the look, the frame times, memory,
 collision, AI, the rebase, and the streamer's fake-engine assumptions (that object creation and deletion work as

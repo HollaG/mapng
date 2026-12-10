@@ -102,7 +102,7 @@ function M.cellsNear(fr, cells, x, y, r, maxExt)
       local info = cells[key]
       if info then
         local cx0, cy0 = fr.objX0 + i * c, fr.objY0 + j * c
-        local e = info.ext or 0
+        local e = type(info) == 'table' and info.ext or 0
         if M.distToBox(x, y, cx0 - e, cy0 - e, cx0 + c + e, cy0 + c + e) <= r then out[key] = info end
       end
     end
@@ -239,15 +239,21 @@ function M.newComposer(fr, gx0, gy0, cellAt)
     for i = 0, n * n - 1 do hq[i] = 0; ly[i] = M.HOLE end
   end
   job.missing = 0
-  function job:step()
+  job.row = 0
+  -- One step: up to `rows` rows of the current cell (all of it when nil), so a slow Lua (no JIT: ~15 ms a cell)
+  -- still fits the frame budget; the caller steps again while its budget lasts.
+  function job:step(rows)
     if self.done then return true end
     local idx = self.next
     local di, dj = idx % cells, floor(idx / cells)
-    local cell = cellAt(gx0 / px + di, gy0 / px + dj)
+    if self.row == 0 then self.cell = cellAt(gx0 / px + di, gy0 / px + dj); if not self.cell then self.missing = self.missing + 1 end end
+    local cell = self.cell
+    local r0 = self.row
+    local r1 = cell and min(px, r0 + (rows or px)) or px
     if cell then
       local rowBase = (cells - 1 - dj) * px
       local zMin, zStep = cell.zMin, cell.zStep
-      for r = 0, px - 1 do
+      for r = r0, r1 - 1 do
         local d0 = (rowBase + r) * n + di * px
         local s0 = r * px
         for c = 0, px - 1 do
@@ -258,10 +264,8 @@ function M.newComposer(fr, gx0, gy0, cellAt)
           ly[d0 + c] = M.cellLayer(cell, s0 + c)
         end
       end
-    else
-      self.missing = self.missing + 1
     end
-    self.next = idx + 1
+    if r1 >= px then self.row = 0; self.cell = nil; self.next = idx + 1 else self.row = r1 end
     if self.next >= self.cells then self.done = true end
     return self.done
   end

@@ -11,10 +11,10 @@ Expect the first run to show problems: each test below says what to look at and 
 
 - From `desktop/release/` in the repo checkout (not in git), built 2026-12-10 from release/streaming:
   - `MapNG-0.3.11-stream.1-windows-portable.zip`: the MapNG desktop app with the "Streamed level" option.
-  - `mapng_stream_sample_bukit_timah_1m.zip`: a ready-made streamed level to test the streamer before exporting
-    anything: 3.6 x 3.6 km round Bukit Timah at 1 m/px, Mapterhorn's coarse (19 m) heights, but **made-up** streets,
-    houses and trees on a grid, grey ground (no OSM: it was built where OSM could not be reached). It tests the
-    streaming, not MapNG's look.
+  - `mapng_stream_sample_holland_1m.zip`: a ready-made streamed level to test the streamer before exporting
+    anything: Holland Village / Farrer Road / the PIE, 2.56 x 2.56 km at 1 m/px, made by MapNG's own Generate and
+    Export from real OpenStreetMap data (51 k nodes, 45 bridges), satellite ground and the app's default elevation
+    (coarse here: Singapore has no lidar in Mapterhorn).
   - `mapng_streamer.zip`: the streamer as a mod of its own. You do not need it (every streamed level carries its own
     copy); it is for updating the streamer without exporting the level again.
 - BeamNG.drive as you have it (MapNG is checked against 0.40), nothing else from MapNG in the mods folder for the test (the official test levels are
@@ -29,8 +29,8 @@ Expect the first run to show problems: each test below says what to look at and 
 
 ## 2a. Quickest first look: the sample level
 
-Put `mapng_stream_sample_bukit_timah_1m.zip` in `Documents\BeamNG.drive\<version>\mods\`, start BeamNG, load
-"mapng_bt_1m" from the level list and do tests 1-4 below. Remove it from the mods folder afterwards.
+Put `mapng_stream_sample_holland_1m.zip` in `Documents\BeamNG.drive\<version>\mods\`, start BeamNG, load
+"sg_holland_1m" from the level list and do tests 1-4 below. Remove it from the mods folder afterwards.
 
 ## 2. Make a small streamed level of your own
 

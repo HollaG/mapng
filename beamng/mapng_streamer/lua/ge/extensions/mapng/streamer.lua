@@ -60,6 +60,7 @@ M.cfg = {
   navgraphEveryS = 10,
   rebaseM = 0,             -- move the world back to the origin past this distance (0: never; try 14000)
   checkEveryS = 0.25,      -- how often the wanted sets are worked out
+  composeRows = 32,        -- rows of a height cell composed between budget checks (LuaJIT: ~0.04 ms; no JIT: ~2 ms)
   tempDir = '/temp/mapng_stream/',
 }
 M.radii = {}
@@ -399,6 +400,12 @@ local function start(levelName)
   }
   for _, key in ipairs(man.ground.cells or {}) do S.groundCells[key] = true end
   for _, c in pairs(man.objects.cells or {}) do if (c.ext or 0) > S.maxExt then S.maxExt = c.ext end end
+  -- (grass on its own finer grid: the same frame with its cell size)
+  if man.grass and man.grass.cells then
+    S.grassFr = {}
+    for k, v in pairs(fr) do S.grassFr[k] = v end
+    S.grassFr.objCellM = man.grass.cellM; S.grassFr.objX0 = man.grass.x0; S.grassFr.objY0 = man.grass.y0
+  end
   M.radii = {}
   for k, v in pairs(man.radii or {}) do M.radii[k] = { load = v.load, collide = v.collide } end
   local userCfg = '/levels/' .. levelName .. '/stream/settings.json'
@@ -482,20 +489,33 @@ local function plan(x, y, speed)
   end
   core.byDistance(create)
   for _, e in ipairs(create) do S.createQ[#S.createQ + 1] = e end
-  -- forest cells
+  -- forest cells (trees, props: 512 m cells) and grass cells (128 m: manifest.grass), each a layer of its own
   local fr = radius('forest')
-  local fnear = core.cellsNear(S.fr, S.man.objects.cells, x, y, fr.load, 0)
   local cr = core.collideRadius(fr.collide or 0, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
-  local solidNear = core.cellsNear(S.fr, S.man.objects.cells, x, y, cr, 0)
-  for key, info in pairs(fnear) do
-    if (info.f or 0) > 0 and not S.forestCells[key] then
-      S.forestCells[key] = { key = key, solid = solidNear[key] ~= nil, d = 0 }
+  local layers = {
+    { name = 'f', fr = S.fr, cells = S.man.objects.cells, count = function(info) return info.f or 0 end, r = fr.load,
+      solidNear = core.cellsNear(S.fr, S.man.objects.cells, x, y, cr, 0), file = S.man.objects.forestDir .. 'f_' },
+  }
+  if S.grassFr then
+    layers[2] = { name = 'g', fr = S.grassFr, cells = S.man.grass.cells, count = function(info) return info end, r = radius('grass').load,
+      solidNear = {}, file = S.man.grass.dir .. 'r_' }
+  end
+  local wanted = {}
+  for _, L in ipairs(layers) do
+    for key, info in pairs(core.cellsNear(L.fr, L.cells, x, y, L.r, 0)) do
+      local id = L.name .. key
+      wanted[id] = true
+      if L.count(info) > 0 and not S.forestCells[id] then
+        local i0, j0 = key:match('^(-?%d+)_(-?%d+)$')
+        S.forestCells[id] = { key = key, file = L.file .. key .. '.ndjson', solid = L.solidNear[key] ~= nil, layer = L,
+          cx = L.fr.objX0 + (tonumber(i0) + 0.5) * L.fr.objCellM, cy = L.fr.objY0 + (tonumber(j0) + 0.5) * L.fr.objCellM }
+      end
     end
   end
-  for key, fc in pairs(S.forestCells) do
-    if not fnear[key] then fc.drop = true
+  for id, fc in pairs(S.forestCells) do
+    if not wanted[id] then fc.drop = true
     else
-      local solid = solidNear[key] ~= nil
+      local solid = fc.layer.solidNear[fc.key] ~= nil
       if fc.filled and solid ~= fc.solid then forestClear(fc); fc.solid = solid end
     end
   end
@@ -527,7 +547,7 @@ local function work(budgetMs, x, y, speed)
   -- the block (one cell a step)
   if S.job then
     while clock() < deadline do
-      if S.job:step() then
+      if S.job:step(M.cfg.composeRows) then
         S.stats.composeMs = (S.stats.composeMs or 0)
         swapBlock(S.job); S.job = nil; break
       end
@@ -592,22 +612,22 @@ local function work(budgetMs, x, y, speed)
     if fc.drop then forestClear(fc); S.forestCells[key] = nil end
   end
   if clock() < deadline then
+    -- the nearest unfilled cell; its file read when it is its turn (one read a frame at most)
     local best, bestD = nil, math.huge
-    for key, fc in pairs(S.forestCells) do
+    for _, fc in pairs(S.forestCells) do
       if not fc.filled then
-        if not fc.items then
-          local text = readFile(S.man.objects.forestDir .. 'f_' .. key .. '.ndjson')
-          local items, bad = core.decodeLines(text, decodeJson)
-          fc.items = items; S.errors = S.errors + bad
-        end
-        local i0, j0 = key:match('^(-?%d+)_(-?%d+)$')
-        local cx = S.fr.objX0 + (tonumber(i0) + 0.5) * S.fr.objCellM
-        local cy = S.fr.objY0 + (tonumber(j0) + 0.5) * S.fr.objCellM
-        local d = math.abs(cx - x) + math.abs(cy - y)
+        local d = math.abs(fc.cx - x) + math.abs(fc.cy - y)
         if d < bestD then best, bestD = fc, d end
       end
     end
-    if best then forestFill(best, deadline, clock) end
+    if best then
+      if not best.items then
+        local items, bad = core.decodeLines(readFile(best.file), decodeJson)
+        best.items = items; S.errors = S.errors + bad
+      else
+        forestFill(best, deadline, clock)
+      end
+    end
   end
   S.stats.lastWorkMs = clock()
 end

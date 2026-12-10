@@ -134,8 +134,18 @@ counts.created = 0
 
 -- ── the car ──
 local car = { x = 0, y = 0, vx = 0, vy = 0 }
-function getPlayerVehicle() return { getPosition = function() return { x = car.x, y = car.y, z = 0 } end, getVelocity = function() return { x = car.vx, y = car.vy, z = 0 } end } end
-function getAllVehicles() return {} end
+-- (the car's level position is car.x, car.y; the game sees it in the world frame: minus the streamer's origin)
+local origin = function() local st = package.loaded['mapng/streamer'] and package.loaded['mapng/streamer']._state(); return st and st.ox or 0, st and st.oy or 0 end
+counts.vehicleMoves = 0
+local vehicle = {
+  getPosition = function() local ox, oy = origin(); return { x = car.x - ox, y = car.y - oy, z = 0 } end,
+  getVelocity = function() return { x = car.vx, y = car.vy, z = 0 } end,
+  -- (a rebase moves the car in the world, not on the map: its level position stays)
+  setClusterPosRelRot = function() counts.vehicleMoves = counts.vehicleMoves + 1 end,
+  queueLuaCommand = function() end,
+}
+function getPlayerVehicle() return vehicle end
+function getAllVehicles() return { vehicle } end
 
 local streamer = require('mapng/streamer')
 local core = streamer._core
@@ -145,7 +155,11 @@ assert(S, 'the streamer did not start')
 
 -- the route
 local pts = {}
-for a, b in pathArg:gmatch('(-?[%d.]+),(-?[%d.]+)') do pts[#pts + 1] = { tonumber(a), tonumber(b) } end
+-- ("!x,y": a teleport to there, not a drive)
+for bang, a, b in pathArg:gmatch('(!?)(-?[%d.]+),(-?[%d.]+)') do pts[#pts + 1] = { tonumber(a), tonumber(b), jump = bang == '!' } end
+for i = 1, #arg do
+  if arg[i] == '--set' then local k, v = arg[i + 1]:match('^([%w_]+)=(.*)$'); streamer.set(k, tonumber(v) or (v == 'true' and true) or (v == 'false' and false) or v) end
+end
 if #pts == 0 then local sp = man.spawn or { 0, 0 }; pts = { { sp[1], sp[2] } } end
 car.x, car.y = pts[1][1], pts[1][2]
 
@@ -185,6 +199,7 @@ local function checkNow()
         local o = objects[e.id]
         if not o then fail('a live record points at a deleted object') end
         local cr = streamer.radii[e.rec.__k] and streamer.radii[e.rec.__k].collide
+        if o and o.pos and e.rec.position and (math.abs(o.pos[1] - (e.rec.position[1] - S.ox)) > 1e-6 or math.abs(o.pos[2] - (e.rec.position[2] - S.oy)) > 1e-6) then fail('an object is not at its place in the current frame') end
         if o and o.class == 'TSStatic' and e.rec.__k == 'ground' and o.fields.collisionType ~= 'None' then fail('a ground model collides') end
         if o and o.class == 'TSStatic' and cr and o.fields.collisionType ~= 'None' and d > core.collideRadius(cr, 0, 0, 2000) * 1.1 + 50 + 14 * speed then fail(string.format('%s collides at %.0f m (solid %s, want %s, queued %s, ct %s, dropping %s)', e.rec.__k, d, tostring(e.solid), tostring(e.solidWant), tostring(e.solidQueued), tostring(o.fields.collisionType), tostring(c.dropping))) end
       end
@@ -197,6 +212,15 @@ local inside0 = core.insideBlock(S.fr, S.block.gx0, S.block.gy0, car.x, car.y)
 if inside0 < 0 then fail('the car is off the block at the start') end
 local minInside = math.huge
 for k = 2, #pts do
+  if pts[k].jump then
+    car.x, car.y, car.vx, car.vy = pts[k][1], pts[k][2], 0, 0
+    for _ = 1, 600 do frame() end
+    checkNow()
+    local inside = core.insideBlock(S.fr, S.block.gx0, S.block.gy0, car.x, car.y)
+    if inside < minInside then minInside = inside end
+    goto continue
+  end
+  do
   local ax, ay, bx, by = pts[k - 1][1], pts[k - 1][2], pts[k][1], pts[k][2]
   local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
   local steps = math.max(1, math.floor(len / speed * 60))
@@ -208,6 +232,8 @@ for k = 2, #pts do
     if inside < minInside then minInside = inside end
     if s % 120 == 0 then checkNow() end
   end
+  end
+  ::continue::
 end
 car.vx, car.vy = 0, 0
 for _ = 1, 900 do frame() end
@@ -230,8 +256,8 @@ if bound then
       local k = 5 + 2 * (j * n + i)
       local q = bytes:byte(k + 1) + bytes:byte(k + 2) * 256
       local lay = bytes:byte(5 + 2 * n * n + j * n + i + 1)
-      if cb then
-        local cell = core.parseCell(cb)
+      local cell = cb and core.parseCell(cb)
+      if cell then
         local r = (cj * px + px - 1) - gy; local kk = r * px + (gx - ci * px)
         local z = cell.zMin + core.cellQ(cell, kk) * cell.zStep
         local zq = S.fr.zBase + q * S.fr.maxHeight / 65536
@@ -254,7 +280,7 @@ local st = streamer._state().stats
 local result = {
   frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
-  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes,
+  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }
 local parts = {}
 for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, tostring(v)) end

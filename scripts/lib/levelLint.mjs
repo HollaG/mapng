@@ -9,7 +9,10 @@
 // badly (non-power-of-two textures, oversize decal roads, duplicate names).
 import JSZip from 'jszip';
 
-const NDJSON = /(items\.level\.json|\.forest4\.json|\.prefab\.json|forestbrushes4\.json)$/;
+const NDJSON = /(items\.level\.json|\.forest4\.json|\.prefab\.json|forestbrushes4\.json|\/stream\/(objects|forest|grass)\/[^/]+\.ndjson)$/;
+// (a streamed level's objects and forest items, services/streamPackage.js: checked as the scene's own)
+const STREAM_OBJECTS = /\/stream\/objects\/[^/]+\.ndjson$/;
+const STREAM_FOREST = /\/stream\/(forest|grass)\/[^/]+\.ndjson$/;
 const TOP_DIRS = new Set(['levels', 'vehicles', 'art', 'assets', 'lua', 'scripts', 'ui', 'gameplay', 'settings', 'trackEditor', 'vehicleGroups']);
 const finite = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
 const isPow2 = (v) => v >= 16 && (v & (v - 1)) === 0;
@@ -55,14 +58,14 @@ export async function lintLevelZip(bytes, { gameHas = null, gameMaterials = null
   // ── JSON files parse ──
   const objects = [];   // { obj, file }
   for (const n of names) {
-    if (!n.endsWith('.json')) continue;
+    if (!n.endsWith('.json') && !n.endsWith('.ndjson')) continue;
     const t = await text(n);
     if (NDJSON.test(n)) {
       t.split('\n').forEach((line, i) => {
         if (!line.trim()) return;
         try {
           const o = JSON.parse(line);
-          if (n.endsWith('items.level.json')) objects.push({ obj: o, file: n });
+          if (n.endsWith('items.level.json') || STREAM_OBJECTS.test(n)) objects.push({ obj: o, file: n });
         } catch { add('error', 'json', `line ${i + 1} does not parse`, n); }
       });
     } else {
@@ -88,7 +91,7 @@ export async function lintLevelZip(bytes, { gameHas = null, gameMaterials = null
     if (obj.__parent && !groups.has(obj.__parent)) add('error', 'scene', `__parent "${obj.__parent}" is not a SimGroup`, file);
     // a nested file's objects belong to the group its folder is named after
     const folder = file.replace(/\/items\.level\.json$/, '').split('/').pop();
-    if (folder !== 'main' && obj.__parent && obj.__parent !== folder && obj.class !== 'SimGroup') add('warn', 'scene', `"${obj.name || obj.class}" in folder ${folder} has __parent ${obj.__parent}`, file);
+    if (folder !== 'main' && !STREAM_OBJECTS.test(file) && obj.__parent && obj.__parent !== folder && obj.class !== 'SimGroup') add('warn', 'scene', `"${obj.name || obj.class}" in folder ${folder} has __parent ${obj.__parent}`, file);
   }
   for (const g of groups) {
     if (g === 'MissionGroup') continue;
@@ -178,6 +181,17 @@ export async function lintLevelZip(bytes, { gameHas = null, gameMaterials = null
   for (const [name, m] of terrainMats) {
     for (const [k, v] of Object.entries(m)) {
       if (/Tex$|Map$/.test(k) && typeof v === 'string' && v && !resolves(v)) add('error', 'textures', `terrain material ${name} ${k} ${v} missing`);
+    }
+  }
+  // (a streamed level: its TerrainBlock is the physics block over the spawn; the ground is the whole level's frame,
+  // stream/manifest.json)
+  {
+    const man = names.find((n) => n.startsWith(base) && n.endsWith('/stream/manifest.json'));
+    if (man) {
+      try {
+        const f = JSON.parse(await text(man)).frame;
+        terrainBox = [f.x0, f.yTop - (f.H - 1) * f.mpp, f.x0 + (f.W - 1) * f.mpp, f.yTop];
+      } catch { add('error', 'stream', 'stream/manifest.json does not parse', man); }
     }
   }
   const inTerrain = (x, y, margin = 50) => !terrainBox || (x >= terrainBox[0] - margin && x <= terrainBox[2] + margin && y >= terrainBox[1] - margin && y <= terrainBox[3] + margin);
@@ -281,7 +295,7 @@ export async function lintLevelZip(bytes, { gameHas = null, gameMaterials = null
     } catch { /* reported */ }
   }
   let forestItems = 0;
-  for (const n of names.filter((x) => x.startsWith(base) && x.endsWith('.forest4.json'))) {
+  for (const n of names.filter((x) => x.startsWith(base) && (x.endsWith('.forest4.json') || STREAM_FOREST.test(x)))) {
     for (const line of (await text(n)).split('\n')) {
       if (!line.trim()) continue;
       let it; try { it = JSON.parse(line); } catch { continue; }

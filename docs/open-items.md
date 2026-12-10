@@ -118,6 +118,11 @@ is where each item's full text, numbers and file names now live.
     drive with the engine faked: tests/lua/sim.lua); a 3.6 km 1 m/px export of a Bukit Timah patch at real chunk size
     (Mapterhorn z12 heights, made-up streets; 58 s, 1.4 GB peak): physics cells within 1 mm of 2.1 M drawn ground
     vertices (scripts/streaming/checkPackage.mjs); plots docs/streaming/img/.
+  - 2026-12-10, more here: MapNG's real Generate + Export on real Singapore OSM (Holland Village, OSM API; Overpass
+    down), 2.56 km at 1 m/px: cells within 0.4 mm of the drawn ground, lint clean (lintLevel now reads streamed
+    objects), grass split into its own 150 m layer (live forest items 1.08 M -> 51 k), composer sliced for a Lua with no
+    JIT; edge cases (teleport, rebase, 80 m/s, a cut cell file) pass. Open decision: grass density in streamed levels
+    (design.md 10b). Seen: a 1.04 m road step at a seam on Farrer Road (the chunked export's, not the stream's).
   - Waiting on the user: the feasibility tests on the Windows PC (README section 3), then Singapore at 2 m, then 1 m.
     Nothing has run in BeamNG: the swap on the level's own TerrainBlock, roads on ground models vs the hidden block,
     binary reads from a zipped level, hitch times, memory (design.md section 9).
