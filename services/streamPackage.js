@@ -53,12 +53,14 @@ export function groundCellPxFor(stride) {
   return px;
 }
 
-/** The streamed block's size in samples for `mpp`: a power of two near 2 km wide (1024 at 2 m, 2048 at 1 m). */
+/**
+ * The streamed block's size in samples: 1024 (2 km at 2 m, 1 km at 1 m), 2048 only below 1 m. A swap's cost grows
+ * with the block's samples (BeamNG.Earth terrain.lua:589: ~11 ms for 512²); BeamNG.Earth itself runs 1024 samples at
+ * 1 m (lattice.lua:26-27, since 2026-11-01). The streamer moves a smaller block more often (its distances scale with
+ * the block's width).
+ */
 export function streamBlockPx(mpp) {
-  const want = 2048 / Math.max(0.05, Number(mpp) || 1);
-  let n = GROUND_CELL_PX;
-  while (n * 2 <= want + 1e-6 && n < 4096) n *= 2;
-  return n;
+  return (Number(mpp) || 1) < 1 ? 2048 : 1024;
 }
 
 /** What kind of object a level line is (radius and collision rules): by class, then by its name. */

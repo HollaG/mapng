@@ -17,4 +17,5 @@ export const SETUP_STORAGE_KEYS = [
   'mapng_measureRoadWidths', 'mapng_osmLinesAsDrawn', 'mapng_pavedAreasRounded',
   // surroundings and limits
   'mapng_beamNGBackdropSource', 'mapng_beamNGBackdropImagery', 'mapng_beamNGSafeCaps', 'mapng_beamNGBundleOsm', 'mapng_beamNGGroundModels',
+  'mapng_beamNGStreamPackage',
 ];

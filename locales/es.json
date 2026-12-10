@@ -713,6 +713,8 @@
       "bundleOsmHint": "Incluye en el nivel los datos del mapa con los que se construyó (unos pocos MB que el juego nunca lee), para poder reconstruir un informe de error con exactamente los mismos datos.",
       "groundModels": "Suelo como modelos (experimental)",
       "groundModelsHint": "El suelo como modelos 3D en lugar del terreno de BeamNG, así un nivel puede tener cualquier forma. Carga más lento y el editor de terreno no funciona en él.",
+      "streamPackage": "Nivel por streaming (experimental)",
+      "streamPackageHint": "El contenido del nivel se carga alrededor del coche mientras conduces en lugar de todo a la vez, así cabe una ciudad entera en el juego. Necesita un nivel construido por partes. El streamer va dentro del zip del nivel. Aún no probado en el juego: ver docs/streaming/README.md.",
       "buildingTextures": "Texturas de edificios",
       "buildingTexturesOff": "Nativas",
       "buildingTextures_1k": "Open Source 1k",
@@ -2325,7 +2327,8 @@
       "cleared": "Borrado.",
       "busy": "No mientras se ejecuta un trabajo.",
       "web": "Guardado en este navegador: {d} de hasta {max}."
-    }
+    },
+    "streamPackageWhen": "Para niveles construidos por partes (mapas grandes)."
   },
   "devUnavailable": {
     "title": "El desarrollador no está disponible.",

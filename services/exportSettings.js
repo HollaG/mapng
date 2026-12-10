@@ -48,6 +48,7 @@ export function exportSettingsFor(options = {}) {
     mapng_beamNGBuildingTextures: ['1k', '2k'].includes(options.buildingTextures) ? options.buildingTextures : 'off',
     mapng_beamNGRoadSurface: options.roadSurface === 'hero' ? 'hero' : 'decal',
     mapng_beamNGGroundModels: String(options.groundAsModels === true),
+    mapng_beamNGStreamPackage: String(options.streamPackage === true),
     mapng_beamNGBackdropImagery: typeof options.backdropImagery === 'string' && options.backdropImagery ? options.backdropImagery : 'standard',
   };
   // What to build: the features off beyond the seven above, and the OSM tags left out one by one

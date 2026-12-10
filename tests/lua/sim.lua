@@ -10,7 +10,8 @@ local root = arg[1]; local level = arg[2]
 local pathArg = arg[3] or ''
 local speed = 25
 local jsonOut = nil
-for i = 1, #arg do if arg[i] == '--speed' then speed = tonumber(arg[i + 1]) end; if arg[i] == '--json' then jsonOut = arg[i + 1] end end
+local traceOut = nil
+for i = 1, #arg do if arg[i] == '--speed' then speed = tonumber(arg[i + 1]) end; if arg[i] == '--json' then jsonOut = arg[i + 1] end; if arg[i] == '--trace' then traceOut = arg[i + 1] end end
 assert(root and level, 'usage: sim.lua <root> <level> [path]')
 
 package.path = root .. '/../?.lua;' .. package.path
@@ -152,10 +153,23 @@ local fails = {}
 local function fail(m) fails[#fails + 1] = m; io.stderr:write('FAIL ' .. m .. '\n') end
 local maxLive, frames = 0, 0
 local function liveObjects() local n = 0; for _, o in pairs(objects) do if o.class ~= 'SimGroup' and o.class ~= 'Forest' and o.class ~= 'TerrainBlock' and o.class ~= 'TSForestItemData' then n = n + 1 end end; return n end
+local trace = {}
 local function frame()
   clockT = clockT + 1 / 60; frames = frames + 1
   streamer.onUpdate(1 / 60)
   local n = liveObjects(); if n > maxLive then maxLive = n end
+  if traceOut and frames % 30 == 0 then
+    local S2 = streamer._state()
+    local b = S2.block or {}
+    local kinds = {}
+    for _, c in pairs(S2.cellRecs) do for _, e in ipairs(c.recs) do if e.id then kinds[e.rec.__k] = (kinds[e.rec.__k] or 0) + 1 end end end
+    local solid = 0
+    for _, o in pairs(objects) do if o.class == 'TSStatic' and o.fields.collisionType and o.fields.collisionType ~= 'None' then solid = solid + 1 end end
+    local ks = {}
+    for k, v in pairs(kinds) do ks[#ks + 1] = string.format('"%s":%d', k, v) end
+    trace[#trace + 1] = string.format('{"t":%.2f,"x":%.1f,"y":%.1f,"live":%d,"solid":%d,"items":%d,"swaps":%d,"reloads":%d,"nav":%d,"gx0":%s,"gy0":%s,"kinds":{%s}}',
+      clockT, car.x, car.y, n, solid, counts.items - counts.itemsRemoved, counts.swaps, counts.reloads, counts.navResets, tostring(b.gx0), tostring(b.gy0), table.concat(ks, ','))
+  end
 end
 -- settle at the start, drive the route, settle at the end
 local checks = 0
@@ -247,5 +261,6 @@ for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, to
 local json = '{' .. table.concat(parts, ', ') .. '}'
 print(json)
 if jsonOut then local f = realOpen(jsonOut, 'w'); f:write(json); f:close() end
+if traceOut then local f = realOpen(traceOut, 'w'); f:write(table.concat(trace, '\n'), '\n'); f:close() end
 if S.errors > 0 then fail(S.errors .. ' streamer error(s)') end
 os.exit(#fails == 0 and 0 or 1)

@@ -76,10 +76,10 @@ test('a .ter is version 9 with south-first heights, the layers and the material 
   assert.equal(new TextDecoder().decode(b.slice(22, 22 + 15)), 'DefaultMaterial');
 });
 
-test('sizes: block about 2 km at any resolution, cells that divide the chunks\' core, one height encoding', () => {
+test('sizes: a 1024-sample block (2048 below 1 m), cells that divide the chunks\' core, one height encoding', () => {
   assert.equal(streamBlockPx(2), 1024);
-  assert.equal(streamBlockPx(1), 2048);
-  assert.equal(streamBlockPx(0.5), 4096);
+  assert.equal(streamBlockPx(1), 1024);
+  assert.equal(streamBlockPx(0.5), 2048);
   assert.equal(groundCellPxFor(1792), 256);
   assert.equal(groundCellPxFor(448), 64);
   const e = blockEncoding(-3.2, 160.4);

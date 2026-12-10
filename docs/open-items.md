@@ -107,20 +107,22 @@ is where each item's full text, numbers and file names now live.
 - **Standing (user, 2026-12-10): every code change that is re-exported ships a fresh Windows 11 x64 portable build**
   with all dependencies copied in (never symlinked node_modules; check the asar holds fs-extra and matches the last
   good listing), sent before the re-run.
-- **Next, after the 49 km export is finished and tuned: streamed levels (user, 2026-12-10).** Goal: the whole of Singapore playable (footbridges off) at MapNG quality, streamed; a local companion server is fine. Start autonomously once the export is tuned; research the mod's code, test, and send everything needed to run it on Windows. The whole of Singapore
-  at MapNG quality, streamed in game as BeamNG.Earth streams the Earth, from chunks MapNG pre-generates (no live
-  server). On a new branch forked from release/enhance-map. First step: a feasibility test on the user's PC (load
-  two exported chunks and a physics TerrainBlock at runtime; measure load time, frame hitches, DecalRoad and
-  collision cost, memory, a drive across a seam after a world shift). Research from BeamNG.Earth's source (MIT,
-  github.com/TecnaGamer/BeamNG.Earth at 56840f1, mod/beamng_earth/lua/ge/extensions/beamngEarth/):
-  - physics: one TerrainBlock, render off, re-imported round the car (terrain.lua:1, :537 importMaps; core.lua:10);
-  - far ground: TSStatic, collisionType None, dynamic true (static ones redraw the sun's shadow map; farfield.lua:449-466);
-  - roads: DecalRoads on the hidden block, 256 m tiles, ~0.45 ms per 100 nodes (roads.lua:1-17, :101, :934-939);
-  - collision only near the car, rebuilds (20-56 ms) at most every 6 s (roads.lua:89-104); trees solid within 200 m
-    (trees.lua:73);
-  - world shift at 15 km (rebase.lua DEFAULT_DISTANCE), vehicles by setClusterPosRelRot (rebase.lua moveVehicles);
-  - AI: map.reset(nodes), the nodes built over several frames (navgraph.lua:657);
-  - its baking (tools/bake_area.py, server/bnwt.py) is road plans and input data only: meshes are built live.
+- **Streamed levels: a prototype on branch release/streaming (user, 2026-12-10; started 2026-12-10).** Goal: the
+  whole of Singapore playable (footbridges off) at MapNG quality, loaded round the car as BeamNG.Earth streams the
+  Earth; 2 m/px first, 1 m/px the aim; a local server allowed (not needed: see the design). Where: docs/streaming/
+  design.md (architecture, format, budgets, risks, every BeamNG.Earth fact with its file:line at 56840f1) and
+  README.md (install, the feasibility tests); services/streamPackage.js, chunkMerge.js `stream`, chunkedExport.js
+  `streamPackage`; beamng/mapng_streamer (the Lua, carried in every streamed level's zip); Setup > Limits
+  "Streamed level" (7 languages), which also builds any map over 2048 px in chunks (App.vue, chunkFromSide).
+  - Done here: package writer + tests; streamer Lua (LuaJIT: compiles, its .ter equals the JS one byte for byte, a
+    drive with the engine faked: tests/lua/sim.lua); a 3.6 km 1 m/px export of a Bukit Timah patch at real chunk size
+    (Mapterhorn z12 heights, made-up streets; 58 s, 1.4 GB peak): physics cells within 1 mm of 2.1 M drawn ground
+    vertices (scripts/streaming/checkPackage.mjs); plots docs/streaming/img/.
+  - Waiting on the user: the feasibility tests on the Windows PC (README section 3), then Singapore at 2 m, then 1 m.
+    Nothing has run in BeamNG: the swap on the level's own TerrainBlock, roads on ground models vs the hidden block,
+    binary reads from a zipped level, hitch times, memory (design.md section 9).
+  - Later: rebase is translation-only and off (AI map data, trailers, level-wide objects not moved); decals stay
+    level-wide; the ground models' collision copy could go if roads draw right on the hidden block.
 - **Owed:** the full 49 km Export again with the grass fix (in progress in the cloud session); the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and
   the What to build counts in the app.
 

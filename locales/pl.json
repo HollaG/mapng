@@ -713,6 +713,8 @@
       "bundleOsmHint": "Dołącza do poziomu dane mapy, z których go zbudowano (kilka MB, których gra nie czyta), aby zgłoszenie błędu można było odtworzyć na dokładnie tych samych danych.",
       "groundModels": "Podłoże jako modele (eksperymentalne)",
       "groundModelsHint": "Podłoże jako modele 3D zamiast terenu BeamNG, więc poziom może mieć dowolny kształt. Wczytuje się wolniej, a edytor terenu na nim nie działa.",
+      "streamPackage": "Poziom strumieniowany (eksperymentalny)",
+      "streamPackageHint": "Zawartość poziomu jest wczytywana wokół auta podczas jazdy, a nie cała naraz, dzięki czemu całe miasto mieści się w grze. Wymaga poziomu budowanego w częściach. Streamer jest w pliku zip poziomu. Jeszcze nie testowane w grze: zob. docs/streaming/README.md.",
       "buildingTextures": "Tekstury budynków",
       "buildingTexturesOff": "Natywne",
       "buildingTextures_1k": "Open Source 1k",
@@ -2325,7 +2327,8 @@
       "cleared": "Wyczyszczono.",
       "busy": "Nie w trakcie zadania.",
       "web": "Przechowywane w tej przeglądarce: {d} z maksymalnie {max}."
-    }
+    },
+    "streamPackageWhen": "Dla poziomów budowanych w częściach (duże mapy)."
   },
   "devUnavailable": {
     "title": "Twórca jest niedostępny.",

@@ -17,7 +17,7 @@
 --    TSStatic collides only after it; its cost grows with every colliding triangle loaded).
 --  * Forest items in small Forests from a pool, never deleted (trees.lua:62-66: one big Forest made every change slow;
 --    deleting a Forest whose items are in the static collision hung the game), createNewItem / removeItem
---    (trees.lua:1279, 1295), non-colliding copies of item types (trees.lua:1048-1062).
+--    (trees.lua:1279, 1295), non-colliding copies of item types (trees.lua:1045-1066).
 --  * A small, steady per-frame time budget for all of it (governor.lua:1-22).
 --  * AI roads: map.reset() rebuilds the navgraph from the roads now loaded (navgraph.lua:10, 657), then the vehicles
 --    are told to fetch it (navgraph.lua:682).
@@ -39,10 +39,16 @@ M.cfg = {
   loadingBudgetMs = 8.0,   -- ... while the stream fills or the car stands (governor.lua LOADING_TARGET_MS)
   hideBlock = true,        -- the physics TerrainBlock is not drawn (the ground models are)
   groundCollision = false, -- the ground models collide too (off: the TerrainBlock is the ground's collision)
+  -- Where the roads are drawn (a feasibility test, docs/streaming/README.md): nil keeps the export's choice (roads
+  -- over objects, on the ground models' collision mesh: beamngGroundModels.js:176-178); roadsOverObjects = false and
+  -- groundDecalType = 'None' put them on the hidden TerrainBlock only (BeamNG.Earth roads.lua:3-4, 706-707).
+  roadsOverObjects = nil,
+  groundDecalType = nil,
   dynamicStatics = true,   -- TSStatics 'dynamic' (farfield.lua:456-461)
   blockLeadS = 4,          -- the block is centred where the car will be this many seconds ahead (follow.lua LOOKAHEAD_S_1024)
-  blockRecentreM = 400,    -- ... and moved once the car is this far from its centre
-  blockEdgeM = 350,        -- ... at once (in one frame) when the car gets this near its collidable edge
+  blockRecentreM = nil,    -- ... and moved once the car is this far from its centre (nil: a fifth of its width)
+  blockEdgeM = nil,        -- ... at once (in one frame) when the car gets this near its collidable edge (nil: 0.15 of
+                           -- its width; follow.lua's 1 km block commits at 192 m and must at 320 m off centre)
   collideLeadS = 14,       -- collision reaches this many seconds of driving (roads.lua COLLIDE_LEAD_S)
   collideCapM = 2000,
   reloadEveryS = 6,        -- be:reloadCollision at most this often (roads.lua RELOAD_EVERY_S) ...
@@ -223,7 +229,7 @@ local function spawn(rec, solid)
   local px, py, pz = (p[1] or 0) - S.ox, (p[2] or 0) - S.oy, p[3] or 0
   if cls == 'DecalRoad' then
     local r = createObject('DecalRoad')
-    setFields(r, rec)
+    setFields(r, rec, M.cfg.roadsOverObjects ~= nil and { overObjects = M.cfg.roadsOverObjects and '1' or '0' } or nil)
     r.canSave = false
     r:registerObject('')
     S.gRoads:addObject(r)
@@ -236,6 +242,7 @@ local function spawn(rec, solid)
   local override = nil
   if COLLIDERS[cls] then
     override = { collisionType = collisionFor(rec, solid) }
+    if rec.__k == 'ground' and M.cfg.groundDecalType then override.decalType = M.cfg.groundDecalType end
     if M.cfg.dynamicStatics then override.dynamic = '1' end
   end
   setFields(o, rec, override)
@@ -293,7 +300,7 @@ local function forestFromPool()
 end
 
 local COPY_FIELDS = { 'windScale', 'branchAmp', 'detailAmp', 'trunkBendScale', 'tightnessCoefficient', 'dampingCoefficient', 'mass', 'rigidity', 'detailFreq', 'annotation' }
--- The item type for a level type name, solid or a non-colliding copy (trees.lua:1048-1062).
+-- The item type for a level type name, solid or a non-colliding copy (trees.lua:1045-1066).
 local function itemType(name, solid)
   local key = solid and name or (name .. '#n')
   local d = S.types[key]
@@ -679,7 +686,8 @@ function M.onUpdate(dtReal)
     if speed < 1 then S.still = S.still + (dtReal or 0) else S.still = 0 end
     -- the block: urgent moves at once, the rest a cell a step within the budget
     if S.block then
-      local gx0, gy0, move, urgent = core.wantBlock(S.fr, S.block.gx0, S.block.gy0, x, y, vx, vy, M.cfg.blockLeadS, M.cfg.blockRecentreM, M.cfg.blockEdgeM)
+      local w = S.fr.blockPx * S.fr.mpp
+      local gx0, gy0, move, urgent = core.wantBlock(S.fr, S.block.gx0, S.block.gy0, x, y, vx, vy, M.cfg.blockLeadS, M.cfg.blockRecentreM or 0.2 * w, M.cfg.blockEdgeM or 0.15 * w)
       if urgent and (not S.job or S.job.gx0 ~= gx0 or S.job.gy0 ~= gy0) then
         S.job = nil; composeNow(gx0, gy0); S.stats.urgentSwaps = (S.stats.urgentSwaps or 0) + 1
       elseif move and (not S.job or S.job.gx0 ~= gx0 or S.job.gy0 ~= gy0) then
