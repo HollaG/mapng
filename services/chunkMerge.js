@@ -289,6 +289,10 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
           for (const o of lines) {
             if (o.class === 'TerrainBlock') { packager.holdTerrainBlock(o); continue; }
             if (o.class === 'SpawnSphere' && Array.isArray(o.position)) packager.setSpawn(o.position);
+            // (GroundCover on the moving block: placed on the CPU, which the block's layer map reaches and which
+            // regenerates in the frame of a move, BeamNG.Earth groundcover.lua:9-15, 60; kept for the streamer to
+            // make again after a rebase)
+            if (o.class === 'GroundCover') { o.useNewPlacement = '1'; o.useNewPlacementGpu = '0'; packager.addGroundCover(o); }
             if (o.class === 'SimGroup' || o.class === 'DecalRoad' || LEVEL_WIDE.has(o.class) || LEVEL_WIDE_NAMES.has(o.name)) keep.push(o);
             else packager.addObject(o);
           }

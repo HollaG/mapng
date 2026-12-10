@@ -106,7 +106,8 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
   // applying it again planted 1.5 million clumps a chunk, 204 million by chunk 137 of a 49 km level, 38 GB of
   // staged scene data that filled the disk (2026-12-09). Spread over the level's area as a density every chunk keeps)
   const levelAreaM2 = chunks.reduce((a, c) => a + Math.max(0, c.core[2] - c.core[0]) * Math.max(0, c.core[3] - c.core[1]), 0) * mpp * mpp;
-  if (options.grassClumpMaxPerM2 == null && levelAreaM2 > 0) {
+  // (a streamed level has no grass clumps: its grass is the game's GroundCover on the hidden TerrainBlock)
+  if (options.grassClumpMaxPerM2 == null && levelAreaM2 > 0 && !options.streamPackage) {
     options = { ...options, grassClumpMaxPerM2: GRASS_CLUMP_MAX_INSTANCES / levelAreaM2 };
     log(`Grass clumps: the level's cap of ${GRASS_CLUMP_MAX_INSTANCES} over ${(levelAreaM2 / 1e6).toFixed(1)} km²: at most ${options.grassClumpMaxPerM2.toFixed(4)} a square metre in every chunk.`);
   }
@@ -170,6 +171,8 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
           groundShape: { size: c.size, runs: c.runs },
           chunkCore: [c.core[0] - c.x0, c.core[1] - c.y0, c.core[2] - c.x0, c.core[3] - c.y0],
           seamBlend, seamRoads, keepFinalHeights: true, keepFinalLayers: streamed,
+          // (streamed: the grass is the game's GroundCover on the hidden TerrainBlock, as BeamNG.Earth's)
+          ...(streamed ? { groundCoverOnTerrain: true } : {}),
         }));
       } finally {
         revokeTerrainTextureUrls(td);

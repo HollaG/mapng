@@ -115,6 +115,8 @@ end
 function MatrixF() local m = { c = {}, p = { x = 0, y = 0, z = 0 } }; function m:setColumn(i, v) self.c[i] = { v.x, v.y, v.z } end; function m:setPosition(v) self.p = { x = v.x, y = v.y, z = v.z } end; return m end
 be = { reloadCollision = function() counts.reloads = counts.reloads + 1 end, queueAllObjectLua = function() end }
 map = { reset = function() counts.navResets = counts.navResets + 1 end }
+counts.grassFlushes = 0
+function flushGroundCoverGrids() counts.grassFlushes = counts.grassFlushes + 1 end
 Sim = { getDataBlockSet = function() return { addObject = function() end } end }
 function log(l, tag, msg) if l == 'E' then io.stderr:write('[E] ' .. msg .. '\n') end end
 core_levels = { getLevelName = function() return level end }
@@ -130,6 +132,8 @@ do
   local types = readFile('/levels/' .. level .. '/art/forest/managedItemData.json')
   if types then for name in pairs(decode(types)) do local d = newObj('TSForestItemData'); d:registerObject(name) end end
 end
+-- the level's GroundCover objects, as its scene makes them
+for _, def in ipairs(man.groundCover or {}) do local g = newObj('GroundCover'); g:registerObject(def.name) end
 counts.created = 0
 
 -- ── the car ──
@@ -166,7 +170,8 @@ car.x, car.y = pts[1][1], pts[1][2]
 local fails = {}
 local function fail(m) fails[#fails + 1] = m; io.stderr:write('FAIL ' .. m .. '\n') end
 local maxLive, frames = 0, 0
-local function liveObjects() local n = 0; for _, o in pairs(objects) do if o.class ~= 'SimGroup' and o.class ~= 'Forest' and o.class ~= 'TerrainBlock' and o.class ~= 'TSForestItemData' then n = n + 1 end end; return n end
+local function liveObjects() local n = 0; for _, o in pairs(objects) do if o.class ~= 'SimGroup' and o.class ~= 'Forest' and o.class ~= 'TerrainBlock' and o.class ~= 'TSForestItemData' and o.class ~= 'GroundCover' then n = n + 1 end end; return n end
+local function groundCovers() local n = 0; for _, o in pairs(objects) do if o.class == 'GroundCover' then n = n + 1 end end; return n end
 local trace = {}
 local function frame()
   clockT = clockT + 1 / 60; frames = frames + 1
@@ -277,10 +282,12 @@ if left > 0 then fail(left .. ' object(s) left when every cell is far') end
 if counts.items - counts.itemsRemoved > 0 then fail((counts.items - counts.itemsRemoved) .. ' forest item(s) left') end
 
 local st = streamer._state().stats
+if counts.grassFlushes < counts.swaps then fail(string.format('%d block swaps, %d grass flushes', counts.swaps, counts.grassFlushes)) end
+if groundCovers() ~= #(man.groundCover or {}) then fail(string.format('%d GroundCover objects, %d in the level', groundCovers(), #(man.groundCover or {}))) end
 local result = {
   frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
-  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, origin = '"' .. S.ox .. ',' .. S.oy .. '"',
+  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }
 local parts = {}
 for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, tostring(v)) end

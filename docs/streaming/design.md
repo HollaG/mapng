@@ -72,10 +72,20 @@ BeamNG.Earth builds its meshes live in a Python/Rust server and only pre-bakes r
    centre, at once when within 0.15 of its width of the edge (follow.lua's 1 km block commits at 192 m).
 5. **Objects in 512 m cells, each with its bounds**: the export reads every model's bounds as it writes it, so the
    game decides per object, without opening the model, whether it is in reach. Radii per kind (manifest `radii`):
-   ground 3 km, buildings 1.8 km, bridges 2.5 km, roads 1.5 km, trees 900 m, props 600 m, lights 450 m, grass
-   150 m. **Grass clumps are a layer of their own** on a 128 m grid (`stream/grass/`): in a real 2.6 km level they
-   were 97 % of the forest items (1.09 million); within the trees' 900 m a million were live at once in the
-   fake-engine drive, 51 thousand with their own 150 m (MapNG culls them on screen at ~100 m anyway).
+   ground 3 km, buildings 1.8 km, bridges 2.5 km, roads 1.5 km, trees 900 m, props 600 m, lights 450 m.
+9. **Grass as BeamNG.Earth does it** (the user, 2026-12-10): the game's own GroundCover, which grows on the hidden,
+   render-disabled TerrainBlock by its layer map (groundcover.lua:1-4). The streamed block carries MapNG's terrain
+   layers (Grass, Lawn, DirtGrass...), so a streamed level gets the GroundCover objects a normal MapNG terrain level
+   gets (beamngVegetation.js buildGroundCoverObjects), level-wide, and no grass clumps at all: no grass on disk, no
+   grass density to choose. Every block move drops the GroundCover's cells; the streamer calls
+   `flushGroundCoverGrids()` in the same tick so they are made again before the frame is drawn, which needs CPU
+   placement (`useNewPlacement` 1, `useNewPlacementGpu` 0, set at export; groundcover.lua:9-19, 60, 150-154). The
+   price is one slower frame per block move, growing with the element count (BeamNG.Earth: +15 ms at its shares,
+   +30 ms near stock ones, groundcover.lua:53-55): `grassShare` scales the counts. A rebase makes the GroundCover
+   objects again from the definitions the manifest keeps (groundcover.lua `M.rebuild`).
+   (Before this, a chunked level's grass was Forest clumps: in a real 2.6 km level 1.09 million, 97 % of its forest
+   items, a million live at once in the fake-engine drive. The streamer still reads a `grass` layer if a level has
+   one: `stream/grass/`, 150 m.)
 6. **Collision only near the car**: buildings, bridges, sidewalks, rails, props start render-only and get their own
    collision type when within their collide radius (350 m; bridges 800 m; or 14 s of driving), with one throttled
    `be:reloadCollision` for many changes (roads.lua's rules).
@@ -208,13 +218,10 @@ times while driving at 50 / 100 / 150 km/h, block swap and collision rebuild tim
 memory from the task manager, a drive across a chunk seam and a bridge, the road switches, rebase at 20+ km; then the
 whole of Singapore at 2 m/px, then 1 m/px.
 
-## 10b. Open decision: how dense the grass is in a streamed level
+## 10b. Grass (decided 2026-12-10: as BeamNG.Earth)
 
-A chunked export spreads MapNG's level-wide cap of 1.5 million grass clumps over the whole level
-(chunkedExport.js, grassClumps.js GRASS_CLUMP_MAX_INSTANCES): a 2.6 km test level got 0.17 a m² (1.09 million), all
-of Singapore (~2,500 km²) would get ~0.0006 a m², i.e. almost no grass. A streamed level only ever holds the grass
-within 150 m, so the cap could be a density instead (say 0.05-0.2 a m²) at the cost of disk (~45 bytes a clump zipped:
-0.1 a m² over 300 km² of grass is ~1.4 GB) and export time. Left as it is until measured in the game and decided.
+GroundCover on the hidden block (section 3, point 9). To measure in the game: the frame of a block move with the grass
+(`status().stats.lastSwapMs`, and the FPS graph), and `mapng_streamer.set('grassShare', 0.5)` against 1.
 
 ## 11. What was tested here, and what was not
 

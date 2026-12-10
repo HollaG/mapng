@@ -328,7 +328,7 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
   const pendingMem = [];
   const forestMem = new Map();
   const counts = { objects: 0, forest: 0, grass: 0, ground: 0, kinds: {} };
-  let terrainBlock = null; let spawn = null; let blockMemo = null;
+  let terrainBlock = null; let spawn = null; let blockMemo = null; const groundCovers = [];
   const cellsIndex = new Map();       // "i_j" -> { o, f, ext }
   const grassIndex = new Map();       // "i_j" (GRASS_CELL_M cells) -> clumps
 
@@ -363,6 +363,8 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
       log(`stream: spawn at (${p.map((v) => v.toFixed(1)).join(', ')}); the start block (${n} x ${n} samples, ${(n * mpp).toFixed(0)} m) has its NW sample at global (${wantStart.gx0}, ${wantStart.gy0})`);
     },
     holdTerrainBlock(o) { terrainBlock = o; },
+    /** A GroundCover of the level (it stays in the scene): its definition in the manifest, for the streamer's rebuild. */
+    addGroundCover(o) { groundCovers.push(o); },
     async addGround(args) {
       if (!mats && Array.isArray(args.materials) && args.materials.length) mats = args.materials.slice(0, 254);
       const cells = groundCellsOfChunk({ ...args, W, H, px: cellPx });
@@ -449,12 +451,14 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
           cells: Object.fromEntries([...cellsIndex].sort().map(([k, c]) => [k, c])),
         },
         grass: { cellM: GRASS_CELL_M, x0: frame.objX0, y0: frame.objY0, dir: `/${base}/grass/`, cells: Object.fromEntries([...grassIndex].sort()) },
+        // (the level's GroundCover, as in its scene: the streamer makes them again after a rebase)
+        groundCover: groundCovers,
         radii: STREAM_RADII,
         spawn,
         counts,
       };
       await put(`${base}/manifest.json`, JSON.stringify(manifest, null, 1));
-      log(`stream: ${counts.objects} object(s) in ${[...cellsIndex.values()].filter((c) => c.o).length} cell(s) of ${OBJECT_CELL_M} m (${Object.entries(counts.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}); ${counts.forest} tree and prop item(s), ${counts.grass} grass clump(s) (a layer of its own, loaded within ${STREAM_RADII.grass.load} m); ${counts.ground} ground cell(s); ${unknownShapes ? `${unknownShapes} shape(s) with no bounds read (their position, padded, stands for them)` : 'every shape\'s bounds read'}; height encoding zBase ${enc.zBase} m, maxHeight ${enc.maxHeight} m (${(enc.maxHeight / 65536 * 1000).toFixed(2)} mm a step); the start block at (${position.map((v) => v.toFixed(1)).join(', ')}) from ${fromCells} cell(s)`);
+      log(`stream: ${counts.objects} object(s) in ${[...cellsIndex.values()].filter((c) => c.o).length} cell(s) of ${OBJECT_CELL_M} m (${Object.entries(counts.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}); ${counts.forest} tree and prop item(s), ${counts.grass} grass clump(s) (a layer of its own, loaded within ${STREAM_RADII.grass.load} m), ${groundCovers.length} GroundCover object(s) on the hidden TerrainBlock (${groundCovers.map((g) => g.name).join(", ") || "none"}); ${counts.ground} ground cell(s); ${unknownShapes ? `${unknownShapes} shape(s) with no bounds read (their position, padded, stands for them)` : 'every shape\'s bounds read'}; height encoding zBase ${enc.zBase} m, maxHeight ${enc.maxHeight} m (${(enc.maxHeight / 65536 * 1000).toFixed(2)} mm a step); the start block at (${position.map((v) => v.toFixed(1)).join(', ')}) from ${fromCells} cell(s)`);
       return { manifest, ter };
     },
     /**

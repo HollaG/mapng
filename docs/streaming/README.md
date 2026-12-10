@@ -71,7 +71,10 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
 7. **Roads switch** (only if test 1 showed road problems): in the console
    `mapng_streamer.set('roadsOverObjects', false)`, `mapng_streamer.set('groundDecalType', 'None')`,
    `mapng_streamer.reload()`, and look again. Note which looks right.
-8. **AI traffic** (optional): start traffic from the radial menu; note whether cars drive the streamed roads, and any
+8. **Grass** (GroundCover on the hidden ground, as BeamNG.Earth): grass on lawns and verges, none on roads; when the
+   block moves (every ~300-500 m) watch for a blink of the grass or a stutter. `mapng_streamer.set('grassShare', 0.5)`
+   halves it (and `1` back): note whether the stutter changes.
+9. **AI traffic** (optional): start traffic from the radial menu; note whether cars drive the streamed roads, and any
    stutter every ~10 s (the navgraph rebuild, `status().stats.navMs`). `mapng_streamer.set('navgraph', false)`
    turns it off.
 

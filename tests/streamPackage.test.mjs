@@ -125,11 +125,13 @@ test('the packager writes cells, objects by their bounds, forest by position, th
   pk.addObject({ class: 'DecalRoad', name: 'r', nodes: [[1, 1, 5, 6], [3, 1, 5, 6]] });
   pk.addForest({ type: 't', pos: [1, 1, 5], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
   pk.holdTerrainBlock({ class: 'TerrainBlock', name: 'theTerrain', __parent: 'level_objects', squareSize: 0.1, maxHeight: 1 });
+  pk.addGroundCover({ class: 'GroundCover', name: 'mapng_grass_cover', maxElements: 5000, Types: [{ layer: 'Grass' }] });
   const blk = pk.block();
   assert.equal(blk.terrainBlock.squareSize, 2);
   assert.equal(blk.terrainBlock.position[2], blk.enc.zBase);
   const { manifest } = await pk.finish();
   assert.equal(manifest.ground.cells.length, 4);
+  assert.deepEqual(manifest.groundCover.map((g) => g.name), ['mapng_grass_cover']);
   assert.ok(files.has('levels/lv/stream/ground/g_1_1.bin'));
   assert.equal(manifest.ground.blockPx, 1024);
   const key = Object.keys(manifest.objects.cells).find((k) => manifest.objects.cells[k].o);
@@ -160,18 +162,22 @@ test('a streamed merge keeps the level-wide objects in the scene and sends the r
   const tb = { class: 'TerrainBlock', name: 'theTerrain', __parent: 'level_objects', squareSize: 0.1, maxHeight: 1, terrainFile: '/levels/lv/art/terrains/terrain.ter' };
   const ground = { class: 'TSStatic', name: 'ground_0_0', __parent: 'level_objects', shapeName: '/levels/lv_c0_0/map_assets/custom_assets/ground/ground_0_0.dae', position: [0, 0, 0] };
   const road = { class: 'DecalRoad', name: 'r', __parent: 'level_objects', material: 'm', nodes: [[0, 0, 0, 4], [3, 0, 0, 4]] };
-  await merger.add({ zip: await chunk('0_0', [tb, ground, road], true), key: '0_0', levelName: 'lv_c0_0', offsetM: { x: 0, y: 0 }, minHeight: 0,
+  const cover = { class: 'GroundCover', name: 'mapng_grass_cover', __parent: 'level_objects', maxElements: 9000, Types: [{ layer: 'Grass' }] };
+  await merger.add({ zip: await chunk('0_0', [tb, ground, road, cover], true), key: '0_0', levelName: 'lv_c0_0', offsetM: { x: 0, y: 0 }, minHeight: 0,
     ground: { heights: new Float32Array(64).fill(2), layers: null, materials: ['DefaultMaterial'], chunk: { key: '0_0', x0: 0, y0: 0, size: 8, core: [0, 0, 8, 8] } } });
   await merger.finish();
   const items = (p) => (out.file(p) ? out.file(p).async('string') : '');
   const scene = await items('levels/lv/main/MissionGroup/level_objects/items.level.json');
   const classes = scene.split('\n').filter(Boolean).map((l) => JSON.parse(l).class);
-  assert.deepEqual(classes, ['TerrainBlock']);
-  const t = JSON.parse(scene.split('\n')[0]);
+  assert.deepEqual(classes.sort(), ['GroundCover', 'TerrainBlock']);
+  const gc = scene.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((o) => o.class === 'GroundCover');
+  assert.equal(gc.useNewPlacementGpu, '0');
+  const t = scene.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((o) => o.class === 'TerrainBlock');
   assert.equal(t.squareSize, 1); assert.ok(t.maxHeight >= 16);
   const man = JSON.parse(await out.file('levels/lv/stream/manifest.json').async('string'));
   assert.equal(man.counts.objects, 2); assert.equal(man.counts.forest, 1);
   assert.deepEqual(man.spawn, [0, 0, 1]);
+  assert.deepEqual(man.groundCover.map((g) => g.name), ['mapng_grass_cover']);
   assert.equal(out.file('levels/lv/forest/t.forest4.json'), null);
   const ter = await out.file('levels/lv/art/terrains/terrain.ter').async('uint8array');
   assert.equal(new DataView(ter.buffer).getUint32(1, true), man.ground.blockPx);

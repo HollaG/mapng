@@ -85,6 +85,7 @@ test('a drive across a package with the engine faked: things come and go with th
     for (let x = -1950; x <= 1950; x += 100) for (let y = -1950; y <= 1950; y += 100) pk.addForest({ type: 'tree_a', pos: [x, y, 10], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
     for (let x = -1990; x <= 1990; x += 20) for (let y = -1990; y <= 1990; y += 20) pk.addForest({ type: 'mapng_grass_grass_0', pos: [x, y, 10], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
     pk.holdTerrainBlock({ class: 'TerrainBlock', name: 'theTerrain' });
+    for (const name of ['mapng_grass_cover', 'mapng_weed_cover']) pk.addGroundCover({ class: 'GroundCover', name, maxElements: 1000, radius: 120, Types: [{ layer: 'Grass', probability: 1 }, {}] });
     const blk = pk.block();
     put('levels/sim/art/terrains/terrain.ter', blk.ter);
     put('levels/sim/art/forest/managedItemData.json', JSON.stringify({ tree_a: { class: 'TSForestItemData', shapeFile: '/x.dae' }, mapng_grass_grass_0: { class: 'TSForestItemData', shapeFile: '/g.dae' } }));
@@ -103,6 +104,10 @@ test('a drive across a package with the engine faked: things come and go with th
     const jumped = drive('0,0;-1500,0;!1500,1500;1500,-1500', '--set', 'rebaseM=700');
     assert.equal(jumped.r.status, 0, `${jumped.r.stdout}\n${jumped.r.stderr}`);
     assert.ok(jumped.out.vehicleMoves >= 3, `rebases: ${jumped.out.vehicleMoves}`);
+    // the grass: one flush a block swap at least (rebuilds flush too), each GroundCover once after the rebases
+    assert.ok(out.grassFlushes >= out.swaps && out.swaps > 0, `swaps ${out.swaps}, flushes ${out.grassFlushes}`);
+    assert.equal(jumped.out.groundCovers, 2);
+    assert.ok(jumped.out.grassFlushes > jumped.out.swaps);
     // a cell file cut short (a text-mode read): one error named, a hole, the drive goes on
     const cell = path.join(root, 'levels/sim/stream/ground/g_3_3.bin');
     fs.writeFileSync(cell, fs.readFileSync(cell).subarray(0, 1000));

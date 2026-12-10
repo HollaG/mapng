@@ -60,7 +60,11 @@ M.cfg = {
   navgraphEveryS = 10,
   rebaseM = 0,             -- move the world back to the origin past this distance (0: never; try 14000)
   checkEveryS = 0.25,      -- how often the wanted sets are worked out
-  composeRows = 32,        -- rows of a height cell composed between budget checks (LuaJIT: ~0.04 ms; no JIT: ~2 ms)
+  composeRows = 32,
+  -- The grass: the level's GroundCover objects, which grow on the hidden TerrainBlock by its layer map (BeamNG.Earth
+  -- groundcover.lua:1-4). grassShare scales their element counts (1: as exported; the frame of every block move
+  -- regenerates them and grows with the count: +15-30 ms in BeamNG.Earth's measurements, groundcover.lua:53-55).
+  grassShare = 1.0,        -- rows of a height cell composed between budget checks (LuaJIT: ~0.04 ms; no JIT: ~2 ms)
   tempDir = '/temp/mapng_stream/',
 }
 M.radii = {}
@@ -172,6 +176,12 @@ local function swapBlock(job)
   S.blockFile = path
   S.block = { gx0 = job.gx0, gy0 = job.gy0 }
   S.stats.swaps = S.stats.swaps + 1
+  -- every GroundCover cell on the block is dropped by the move; regenerated before this frame is drawn
+  -- (BeamNG.Earth groundcover.lua:9-15, 150-154: flushGroundCoverGrids, needs CPU placement, set at export)
+  if rawget(_G, 'flushGroundCoverGrids') then
+    local ok, err = pcall(flushGroundCoverGrids)
+    if ok then S.stats.grassFlushes = (S.stats.grassFlushes or 0) + 1 else log_('W', 'flushGroundCoverGrids: ' .. tostring(err)) end
+  end
   S.stats.lastSwapMs = clock()
   S.stats.lastWriteMs = tWrite
   -- cells far from the new block are let go
@@ -426,6 +436,7 @@ local function start(levelName)
   else
     log_('W', 'no TerrainBlock in the level: the ground has no collision')
   end
+  if M.cfg.grassShare ~= 1 then rebuildGrass() end
   log_('I', string.format('streamed level %s: %d ground cells, %d object cells, block %d samples at %.2f m', levelName,
     #(man.ground.cells or {}), (function() local n = 0; for _ in pairs(man.objects.cells) do n = n + 1 end; return n end)(), fr.blockPx, fr.mpp))
 end
@@ -647,6 +658,40 @@ local function maybeNavgraph(speed)
   S.stats.navMs = clock()
 end
 
+-- ── grass: the level's GroundCover made again (BeamNG.Earth groundcover.lua M.rebuild, fieldsFor) ─────────────
+
+local GC_SKIP = { name = true, class = true, persistentId = true, __parent = true, Types = true, internalName = true, canSave = true }
+-- Every GroundCover the manifest lists deleted and made again from its definition, its element count times
+-- grassShare (a rebase moved the world under the grass; or a new share). Returns how many were made.
+local function rebuildGrass()
+  local defs = S.man.groundCover or {}
+  local made = 0
+  for _, def in ipairs(defs) do
+    local old = def.name and scenetree.findObject(def.name)
+    if old then pcall(function() old:delete() end) end
+    if M.cfg.grassShare > 0 then
+      local gc = createObject('GroundCover')
+      for k, v in pairs(def) do
+        if not GC_SKIP[k] and k:sub(1, 2) ~= '__' then
+          if k == 'maxElements' then v = math.max(1, math.floor((tonumber(v) or 0) * M.cfg.grassShare + 0.5)) end
+          pcall(function() gc:setField(k, 0, core.fieldText(v)) end)
+        end
+      end
+      for i, t in ipairs(def.Types or {}) do
+        for k, v in pairs(t) do pcall(function() gc:setField(k, i - 1, core.fieldText(v)) end) end
+      end
+      gc.canSave = false
+      gc:registerObject(def.name or '')
+      scenetree.MissionGroup:addObject(gc)
+      pcall(function() gc:postApply() end)    -- (a first GroundCover once showed nothing until this: groundcover.lua:181)
+      made = made + 1
+    end
+  end
+  if made > 0 and rawget(_G, 'flushGroundCoverGrids') then pcall(flushGroundCoverGrids) end
+  S.stats.grassRebuilds = (S.stats.grassRebuilds or 0) + 1
+  return made
+end
+
 -- ── rebase: translation only (rebase.lua:99-110), off by default ──────────────
 
 local function rebase(x, y)
@@ -672,6 +717,7 @@ if recovery then local d = recovery.recoveryPoints; if d and d.head and d.tail t
   end
   S.ox, S.oy = nox, noy
   if S.block then composeNow(S.block.gx0, S.block.gy0) end
+  rebuildGrass()
   S.lastCheck = -1e9; S.roadsChanged = true; S.filling = true
   wantReload(true)
 end
@@ -745,7 +791,12 @@ function M.status()
   if dump then dump(st) else print(st) end
   return st
 end
-function M.set(k, v) M.cfg[k] = v; if k == 'hideBlock' and S then applyBlockRender(findBlock()) end; return M.cfg[k] end
+function M.set(k, v)
+  M.cfg[k] = v
+  if k == 'hideBlock' and S then applyBlockRender(findBlock()) end
+  if k == 'grassShare' and S then rebuildGrass() end
+  return M.cfg[k]
+end
 function M.setRadius(kind, load, collide)
   M.radii[kind] = M.radii[kind] or {}
   if load then M.radii[kind].load = load end
