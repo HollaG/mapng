@@ -93,16 +93,18 @@ test('a failed ZIP write discards the temporary compressed entry', async (t) => 
   assert.deepEqual(fs.readdirSync(dir), []);
 });
 
-test('a chunk core given: only roads ending near its edge are held open for the join, the level is the same', async (t) => {
+test('staged roads: only roads meeting another chunk\'s road end are opened for the join, even far from a seam', async (t) => {
   const { scratch } = staging(t);
-  const chunks = fixture().map((c) => {
-    // (an inner road, 5 m from every core edge: written as built, no record kept)
-    const name = `levels/${c.levelName}/main/MissionGroup/items.level.json`;
-    return { ...c, coreM: [0, -50, 10, 50], inner: name };
-  });
+  const chunks = fixture();
   for (const c of chunks) {
-    const text = await c.zip.file(c.inner).async('string');
-    c.zip.file(c.inner, `${text}\n${JSON.stringify({ class: 'DecalRoad', name: 'lane', material: 'asphalt', position: [5, 20, 0], nodes: [[5, 20, 0, 4], [5.5, 20, 0, 4]] })}`);
+    const name = `levels/${c.levelName}/main/MissionGroup/items.level.json`;
+    const text = await c.zip.file(name).async('string');
+    // (an inner road of each chunk, meeting nothing; and chunk 0's road running 3 m into chunk 1's ground, where
+    // chunk 1's own road begins: a road a chunk built past its core, 248 m in, seen in a 49 km level)
+    const extra = [{ class: 'DecalRoad', name: 'lane', material: 'asphalt', position: [5, 20, 0], nodes: [[5, 20, 0, 4], [5.5, 20, 0, 4]] }];
+    if (c.key === '0_0') extra.push({ class: 'DecalRoad', name: 'stray', material: 'gravel', position: [9, 40, 0], nodes: [[9, 40, 0, 3], [13, 40, 0, 3]] });
+    if (c.key === '1_0') extra.push({ class: 'DecalRoad', name: 'stray', material: 'gravel', position: [3, 40, 0], nodes: [[3, 40, 0, 3], [8, 40, 0, 3]] });
+    c.zip.file(name, `${text}\n${extra.map((o) => JSON.stringify(o)).join('\n')}`);
   }
   const expected = await mergeChunks(JSZip, chunks, 'level');
   const memory = memorySink();
@@ -118,20 +120,15 @@ test('a chunk core given: only roads ending near its edge are held open for the 
   const actual = await JSZip.loadAsync(await memory.blob().arrayBuffer());
   const items = 'levels/level/main/MissionGroup/items.level.json';
   const lines = async (zip) => (await zip.file(items).async('string')).split('\n').filter(Boolean).map((l) => JSON.parse(l)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  assert.deepEqual(await lines(actual), await lines(expected));
-  assert.ok(logs.some((l) => /6 road piece\(s\) looked at \(ends near a chunk's edge; 3 more lie inside/.test(l)), logs.join('\n'));
+  const got = await lines(actual);
+  assert.deepEqual(got, await lines(expected));
+  // (the stray pieces became one road: 9..13 then 13..18 in level metres)
+  const strays = got.filter((o) => String(o.name).startsWith('stray'));
+  assert.equal(strays.length, 1);
+  assert.deepEqual([strays[0].nodes[0][0], strays[0].nodes.at(-1)[0]], [9, 18]);
+  // (8 roads that meet another chunk's: the 6 cut streets and the 2 strays; the 3 inner lanes were never opened)
+  assert.ok(logs.some((l) => /roads: 8 road piece\(s\) looked at \(those with an end at another chunk's road end, of 11 in all/.test(l)), logs.filter((l) => /roads:/.test(l)).join('\n'));
   scratch.cleanup();
-});
-
-test('mayJoinAt: ends near the core edge or off it may join, an inner road may not, no core: every road', async () => {
-  const { mayJoinAt } = await import('../services/chunkMerge.js');
-  const road = (a, b) => ({ nodes: [a, b] });
-  const may = mayJoinAt([0, 0, 100, 100], 1000, 0);
-  assert.equal(may(road([1050, 50, 0], [1060, 50, 0])), false);
-  assert.equal(may(road([1050, 50, 0], [1099, 50, 0])), true);
-  assert.equal(may(road([1050, 2, 0], [1060, 50, 0])), true);
-  assert.equal(may(road([1050, 50, 0], [1200, 50, 0])), true);
-  assert.equal(mayJoinAt(null, 0, 0), null);
 });
 
 test('a real chunked export: a road cut at the core edge by the chunk exporter\'s own test is joined back across the seam', async (t) => {

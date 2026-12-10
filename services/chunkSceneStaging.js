@@ -6,15 +6,42 @@ export function createChunkSceneStaging(scratch, putStream) {
   let hasDecals = false;
   const joined = new Map();
   let droppedGroups = 0;
-  let unstagedRoads = 0;
+  // Every staged DecalRoad, packed: its two ends (x, y, z, width), drivability, and where its line is in the scratch.
+  // A record of objects per road held ~1 GB of the export's heap by chunk 150 of a 49 km level (~1.75 M roads); packed,
+  // 96 bytes a road. Only roads with an end near another chunk's end become records, at the join (roads()).
+  const NF = 9; const NU = 6;   // (F: x0 y0 z0 w0 x1 y1 z1 w1 drivability; U: material chunk flags file offset length)
+  let F = new Float64Array(NF * 4096); let U = new Uint32Array(NU * 4096); let roadCount = 0;
+  const materialIds = new Map(); const materialList = [];
+  const chunkIds = new Map(); const chunkList = [];
+  const fileIds = new Map(); const fileList = [];
+  const idOf = (map, list, v) => { let id = map.get(v); if (id === undefined) { id = list.length; list.push(v); map.set(v, id); } return id; };
+  const num = (v) => (v === undefined || v === null ? NaN : Number(v));
+  function packRoad(o, ref) {
+    if ((roadCount + 1) * NF > F.length) {
+      const f = new Float64Array(F.length * 2); f.set(F); F = f;
+      const u = new Uint32Array(U.length * 2); u.set(U); U = u;
+    }
+    const i = roadCount++; const a = o.nodes[0]; const b = o.nodes[o.nodes.length - 1];
+    for (let k = 0; k < 4; k++) { F[i * NF + k] = num(a[k]); F[i * NF + 4 + k] = num(b[k]); }
+    F[i * NF + 8] = num(o.drivability);
+    U[i * NU] = idOf(materialIds, materialList, o.material);
+    U[i * NU + 1] = idOf(chunkIds, chunkList, String(o.name).split('_c').at(-1));
+    U[i * NU + 2] = (o.oneWay === undefined ? 0 : 1) | (o.oneWay ? 2 : 0);
+    U[i * NU + 3] = idOf(fileIds, fileList, ref.file); U[i * NU + 4] = ref.offset; U[i * NU + 5] = ref.length;
+    return i;
+  }
+  const refOf = (i) => ({ file: fileList[U[i * NU + 3]], offset: U[i * NU + 4], length: U[i * NU + 5] });
+  const endOf = (i, at) => {
+    const out = []; for (let k = 0; k < 4; k++) { const v = F[i * NF + at * 4 + k]; out.push(Number.isNaN(v) ? undefined : v); }
+    while (out.length && out[out.length - 1] === undefined) out.pop();
+    return out;
+  };
+  let records = null;   // road index -> its record, once roads() has run
 
-  // (mayJoin(o): whether a DecalRoad could be one half of a road cut at a seam, so must stay open to joinSeamRoads.
-  // Every staged road held a record in memory to the end: a 49 km level's ~1.3 M made ~1 GB of the export's heap by
-  // chunk 150. A road that cannot join is written as it is, with no record; no test given: every road is staged)
-  function addItems(path, objects, dedupe, mayJoin = null) {
+  function addItems(path, objects, dedupe) {
     let entry = items.get(path);
     if (!entry) {
-      entry = { groups: new Set(), roads: [] };
+      entry = { groups: new Set() };
       items.set(path, entry);
     }
     function* lines() {
@@ -23,21 +50,59 @@ export function createChunkSceneStaging(scratch, putStream) {
           if (entry.groups.has(o.name)) { droppedGroups++; continue; }
           entry.groups.add(o.name);
         }
-        if (dedupe && o.class === 'DecalRoad' && Array.isArray(o.nodes) && o.nodes.length >= 2 && (!mayJoin || mayJoin(o))) {
-          const ref = scratch.append('road geometry', JSON.stringify(o));
-          entry.roads.push({
-            o: { name: o.name, material: o.material, oneWay: o.oneWay, drivability: o.drivability, nodes: [o.nodes[0], o.nodes.at(-1)] },
-            chunk: String(o.name).split('_c').at(-1),
-            ref,
-          });
-          yield `@${entry.roads.length - 1}`;
-        } else {
-          if (dedupe && o.class === 'DecalRoad') unstagedRoads++;
-          yield JSON.stringify(o);
-        }
+        if (dedupe && o.class === 'DecalRoad' && Array.isArray(o.nodes) && o.nodes.length >= 2) {
+          yield `@${packRoad(o, scratch.append('road geometry', JSON.stringify(o)))}`;
+        } else yield JSON.stringify(o);
       }
     }
     scratch.appendLines(path, lines());
+  }
+
+  /**
+   * The roads joinSeamRoads must see, as [{ o: { name, material, oneWay, drivability, nodes: [first, last] }, chunk,
+   * ref }]: every road with an end within `near` m (in plan) of another chunk's road end of the same material, which
+   * is every road that can be joined or counted as a step at a seam (joinSeamRoads' own tests are narrower). The rest
+   * are written as built.
+   */
+  function roads(near = 0.3) {
+    const n = roadCount * 2; const B = 2 ** 20; const half = 2 ** 19;
+    const cell = (v) => Math.floor(v / near);
+    const keyOf = (cx, cy) => (cx + half) * B + (cy + half);
+    const keys = new Float64Array(n);
+    for (let e = 0; e < n; e++) { const o = (e >> 1) * NF + (e & 1) * 4; keys[e] = keyOf(cell(F[o]), cell(F[o + 1])); }
+    const order = new Uint32Array(n); for (let e = 0; e < n; e++) order[e] = e;
+    order.sort((p, q) => keys[p] - keys[q]);
+    const sorted = new Float64Array(n); for (let k = 0; k < n; k++) sorted[k] = keys[order[k]];
+    const lower = (key) => { let lo = 0; let hi = n; while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m] < key) lo = m + 1; else hi = m; } return lo; };
+    const keep = new Uint8Array(roadCount);
+    for (let e = 0; e < n; e++) {
+      const i = e >> 1; const o = i * NF + (e & 1) * 4; const x = F[o]; const y = F[o + 1];
+      const cx = cell(x); const cy = cell(y);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const key = keyOf(cx + dx, cy + dy);
+        for (let k = lower(key); k < n && sorted[k] === key; k++) {
+          const f = order[k]; const j = f >> 1;
+          if (j === i || U[j * NU + 1] === U[i * NU + 1] || U[j * NU] !== U[i * NU]) continue;
+          const p = j * NF + (f & 1) * 4; const ddx = F[p] - x; const ddy = F[p + 1] - y;
+          if (ddx * ddx + ddy * ddy <= near * near) { keep[i] = 1; keep[j] = 1; }
+        }
+      }
+    }
+    records = new Map(); const out = [];
+    for (let i = 0; i < roadCount; i++) {
+      if (!keep[i]) continue;
+      const flags = U[i * NU + 2]; const dr = F[i * NF + 8]; const ref = refOf(i);
+      const r = {
+        o: {
+          name: JSON.parse(scratch.read(ref)).name, material: materialList[U[i * NU]],
+          oneWay: flags & 1 ? !!(flags & 2) : undefined, drivability: Number.isNaN(dr) ? undefined : dr,
+          nodes: [endOf(i, 0), endOf(i, 1)],
+        },
+        chunk: chunkList[U[i * NU + 1]], ref,
+      };
+      records.set(i, r); out.push(r);
+    }
+    return out;
   }
 
   const roadGeometry = {
@@ -122,21 +187,22 @@ export function createChunkSceneStaging(scratch, putStream) {
   return {
     addItems, addDecals, addJoined, writeJoined,
     droppedGroups: () => droppedGroups,
-    unstagedRoads: () => unstagedRoads,
-    roads: () => [...items.values()].flatMap(({ roads }) => roads),
+    roadCount: () => roadCount,
+    roads,
     roadGeometry,
     async writeScene(levelName, removed) {
-      async function* lines(path, roads) {
+      async function* lines(path) {
         for await (const line of scratch.lines(path)) {
           if (!line.startsWith('@')) yield line + '\n';
           else {
-            const road = roads[Number(line.slice(1))];
-            if (!removed.has(road.o)) yield scratch.read(road.ref) + '\n';
+            const i = Number(line.slice(1)); const road = records?.get(i);
+            if (!road) yield scratch.read(refOf(i)) + '\n';
+            else if (!removed.has(road.o)) yield scratch.read(road.ref) + '\n';
           }
         }
       }
-      for (const [path, { roads }] of items) {
-        await putStream(path, lines(path, roads));
+      for (const path of items.keys()) {
+        await putStream(path, lines(path));
         scratch.remove(path);
       }
       scratch.remove('road geometry');

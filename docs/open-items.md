@@ -104,8 +104,14 @@ is where each item's full text, numbers and file names now live.
   TRIM_THRESHOLD_ for runners on Linux. Owed: the full test suite once run 4 ends (only the desktop tests ran beside
   it); a shorter export with and without the settings, RSS graphed; Windows' own figure on the user's PC. Smaller,
   later: staged DecalRoad records in chunkSceneStaging (~2.5 MB a chunk of JS heap) could be packed.
-  - Done 2026-12-10 (e641c96): only roads ending within 4 m of a chunk's core edge are staged for the seam join
-    (they were ~1 GB of heap by chunk 150). Owed: a small chunked export showing the same joins as before.
+  - e641c96 staged only roads ending within 4 m of a chunk's core edge; run 5's level showed 5,946 lone pairs of
+    cross-chunk road ends left unjoined (some chunks build a road past their core, one 248 m into the next). Replaced:
+    every road is staged again, packed in typed arrays (~96 B a road, ~170 MB for 1.75 M against ~1 GB of records);
+    at the join only roads with an end within 0.3 m of another chunk's end of the same material become records
+    (1.75 M roads sorted and matched in ~6 s). Same output as the in-memory merge (tests/chunkScratch.test.mjs).
+    Run 5's ZIP was built with e641c96, so it has those unjoined pairs: re-export owed.
+  - Seen in run 5's level: chunks build some roads past their core edge (Jalan Gemilang 3/2, chunk 7_3, ends 248 m
+    into 8_3). Not looked into yet; the join hides the doubled stretch only where the ends meet.
   - Run 5 (2026-12-10, both fixes, no live trims) finished all 196 chunks: export peak 10.1 GB of 12 GB, RSS
     flat ~6 GB through chunk 120, 7-8 GB in the dense centre; woodlands_square.zip 24.2 GB, 376,350 files.
   - Run 4 lost at chunk 152 of 196 (07:00 UTC): a gdb-injected malloc_trim, killed by its timeout, left glibc's arena

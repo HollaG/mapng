@@ -237,27 +237,10 @@ export function moveObject(o, dx, dy, dz, key) {
   return out;
 }
 
-/** How far from a chunk's core edge a road's end may lie and still be a cut a neighbour's piece could join (joins
- * need ends within 0.3 m; the band is wide, so no cut end is missed by a rounding or a road's end cap). */
-export const SEAM_END_BAND_M = 4;
-
-/** mayJoin(o) for a chunk's moved roads: an end near its core's edge, which (dx, dy) moved into the level; null
- * (every road) without a core. */
-export function mayJoinAt(coreM, dx, dy, band = SEAM_END_BAND_M) {
-  if (!Array.isArray(coreM) || coreM.length !== 4 || !coreM.every(Number.isFinite)) return null;
-  const x0 = coreM[0] + dx; const y0 = coreM[1] + dy; const x1 = coreM[2] + dx; const y1 = coreM[3] + dy;
-  const nearEdge = (p) => Array.isArray(p) && (Math.abs(p[0] - x0) <= band || Math.abs(p[0] - x1) <= band || Math.abs(p[1] - y0) <= band || Math.abs(p[1] - y1) <= band
-    // (an end off the core altogether: kept open too, never guessed away)
-    || p[0] < x0 - band || p[0] > x1 + band || p[1] < y0 - band || p[1] > y1 + band);
-  return (o) => nearEdge(o.nodes[0]) || nearEdge(o.nodes[o.nodes.length - 1]);
-}
-
 /**
  * The merge, a chunk at a time: createChunkMerger(sink, levelName, opts) -> { add(chunk), finish() }.
  * sink: { put(path, data) -> Promise|void, has(path) -> bool } (a JSZip, or services/zipStreamWriter.js); chunk:
- * { zip (JSZip), key, levelName (the chunk's), offsetM: { x, y }, minHeight, coreM? }. coreM: [x0, y0, x1, y1], the
- * chunk's kept core in its own metres (x east, y north): its roads are cut at that edge, so only a road with an end
- * within SEAM_END_BAND_M of it can be joined to a neighbour's, and only those are held open for the join.
+ * { zip (JSZip), key, levelName (the chunk's), offsetM: { x, y }, minHeight }.
  * add() writes the chunk's own files to the sink at once (its assets are most of the level's bytes) and keeps only
  * the text the level's files are joined from (object and forest lines, decals, materials, sites, signals, probes);
  * the chunk's zip can go after it. finish() joins and writes those. Heights: every chunk is set at its own height
@@ -293,7 +276,7 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
           // (the level's settings for the whole level, not the first chunk's: its view distance)
           .map((o) => (o.class === 'LevelInfo' && levelInfo ? { ...o, ...levelInfo } : o));
         const path = `levels/${levelName}/${rel}`;
-        if (staged) staged.addItems(path, lines, isItems, mayJoinAt(c.coreM, dx, dy));
+        if (staged) staged.addItems(path, lines, isItems);
         else {
           const list = gathered.get(path) || [];
           for (const o of lines) list.push(JSON.stringify(o));
@@ -424,7 +407,7 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       if (staged) await staged.writeScene(levelName, removed);
       else for (const r of roads) { const list = gathered.get(r.path); list[r.i] = removed.has(r.o) ? null : JSON.stringify(r.o); }
       for (const [path, lines] of gathered) if (path !== 'decals') gathered.set(path, lines.filter((l) => l !== null));
-      log(`roads: ${roads.length} road piece(s) looked at${staged ? ` (ends near a chunk's edge; ${staged.unstagedRoads()} more lie inside their chunk and were written as built)` : ''}; ${joins} pair(s) cut at a seam joined back into one road${ambiguous ? `; ${ambiguous} end(s) left as built, where more than two pieces meet (a junction on a seam)` : ''}; ${stepped ? `${stepped} pair(s) of ends at one place and NOT at one height (over 0.5 m, the worst ${worstStep.toFixed(2)} m): a step in the road at a seam` : 'no two ends at one place stand at different heights'}`);
+      log(`roads: ${roads.length} road piece(s) looked at${staged ? ` (those with an end at another chunk's road end, of ${staged.roadCount()} in all; the rest written as built)` : ''}; ${joins} pair(s) cut at a seam joined back into one road${ambiguous ? `; ${ambiguous} end(s) left as built, where more than two pieces meet (a junction on a seam)` : ''}; ${stepped ? `${stepped} pair(s) of ends at one place and NOT at one height (over 0.5 m, the worst ${worstStep.toFixed(2)} m): a step in the road at a seam` : 'no two ends at one place stand at different heights'}`);
       for (const st of steps.slice(0, 12)) log(`roads: step of ${st.dz.toFixed(2)} m at (${st.x.toFixed(0)}, ${st.y.toFixed(0)}) between ${st.a} and ${st.b}`);
       if (steps.length > 12) log(`roads: ... and ${steps.length - 12} more step(s)`);
     }
