@@ -12,12 +12,18 @@ const onOff = (v) => ({ t: v ? 'on' : 'off', off: !v });
 
 /**
  * opts: the export's level options (ExportPanel levelOptions). ctx: { terrainMode ('ready' | 'custom' |
- * 'untouched'), advanced, width, metersPerPixel }. Returns [{ key, rows: [{ key, value: { t } | { text }, off }] }].
+ * 'untouched'), advanced, width, height, metersPerPixel, chunked (a chunked level's { W, H, mpp }) }. Returns [{ key, rows: [{ key, value: { t } | { text }, off }] }].
  */
 export function summarizeExportSettings(opts = {}, ctx = {}) {
-  const mpp = Number(opts.requestedProcessingMetersPerPixel ?? ctx.metersPerPixel) || 1;
-  const px = Number(ctx.width) || Number(opts.requestedResolution) || 0;
+  // (a chunked level: its own grid, not its overview's. The overview is a coarse picture of the whole map, 4096 px
+  // at 12 m/px for a 49 km level built at 2 m/px, and the card showed that: user, 2026-12-10)
+  const ch = ctx.chunked && Number(ctx.chunked.W) > 0 && Number(ctx.chunked.mpp) > 0 ? ctx.chunked : null;
+  const mpp = ch ? Number(ch.mpp) : (Number(opts.requestedProcessingMetersPerPixel ?? ctx.metersPerPixel) || 1);
+  const px = ch ? Number(ch.W) : (Number(ctx.width) || Number(opts.requestedResolution) || 0);
+  const pxH = ch ? (Number(ch.H) || px) : (Number(ctx.height) || px);
   const km = px ? (px * mpp) / 1000 : 0;
+  const kmH = pxH ? (pxH * mpp) / 1000 : 0;
+  const kmText = (v) => v.toFixed(v < 10 ? 1 : 0);
   const mode = ctx.advanced === false ? 'ready' : (ctx.terrainMode || 'ready');
   const shaping = mode === 'custom'
     ? { text: SHAPING_KEYS.filter((k) => opts[k]).length + ' / ' + SHAPING_KEYS.length, t: 'modeCustomCount' }
@@ -27,7 +33,7 @@ export function summarizeExportSettings(opts = {}, ctx = {}) {
 
   const terrain = [
     row('source', { t: SOURCE_KEYS[opts.elevationSource] || 'srcStandard' }),
-    row('size', { text: px ? `${px} px · ${mpp} m/px · ${km.toFixed(km < 10 ? 1 : 0)} km` : '—' }),
+    row('size', { text: !px ? '—' : pxH === px ? `${px} px · ${mpp} m/px · ${kmText(km)} km` : `${px} × ${pxH} px · ${mpp} m/px · ${kmText(km)} × ${kmText(kmH)} km` }),
     row('shaping', shaping),
   ];
   if (Number(opts.seaLevelOffset)) terrain.push(row('seaLevel', { text: `${Number(opts.seaLevelOffset)} m` }));
