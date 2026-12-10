@@ -92,3 +92,44 @@ test('a failed ZIP write discards the temporary compressed entry', async (t) => 
   await assert.rejects(scratch.writeEntry(writer, 'entry', ['some scene data']), { code: 'ENOSPC' });
   assert.deepEqual(fs.readdirSync(dir), []);
 });
+
+test('a chunk core given: only roads ending near its edge are held open for the join, the level is the same', async (t) => {
+  const { scratch } = staging(t);
+  const chunks = fixture().map((c) => {
+    // (an inner road, 5 m from every core edge: written as built, no record kept)
+    const name = `levels/${c.levelName}/main/MissionGroup/items.level.json`;
+    return { ...c, coreM: [0, -50, 10, 50], inner: name };
+  });
+  for (const c of chunks) {
+    const text = await c.zip.file(c.inner).async('string');
+    c.zip.file(c.inner, `${text}\n${JSON.stringify({ class: 'DecalRoad', name: 'lane', material: 'asphalt', position: [5, 20, 0], nodes: [[5, 20, 0, 4], [5.5, 20, 0, 4]] })}`);
+  }
+  const expected = await mergeChunks(JSZip, chunks, 'level');
+  const memory = memorySink();
+  const writer = createZipStreamWriter(memory);
+  const logs = [];
+  const merger = createChunkMerger({
+    put: writer.add, has: writer.has,
+    putStream: (p, parts) => scratch.writeEntry(writer, p, parts),
+  }, 'level', { scratch, log: (l) => logs.push(l) });
+  for (const chunk of chunks) await merger.add(chunk);
+  await merger.finish();
+  await writer.finish();
+  const actual = await JSZip.loadAsync(await memory.blob().arrayBuffer());
+  const items = 'levels/level/main/MissionGroup/items.level.json';
+  const lines = async (zip) => (await zip.file(items).async('string')).split('\n').filter(Boolean).map((l) => JSON.parse(l)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  assert.deepEqual(await lines(actual), await lines(expected));
+  assert.ok(logs.some((l) => /6 road piece\(s\) looked at \(ends near a chunk's edge; 3 more lie inside/.test(l)), logs.join('\n'));
+  scratch.cleanup();
+});
+
+test('mayJoinAt: ends near the core edge or off it may join, an inner road may not, no core: every road', async () => {
+  const { mayJoinAt } = await import('../services/chunkMerge.js');
+  const road = (a, b) => ({ nodes: [a, b] });
+  const may = mayJoinAt([0, 0, 100, 100], 1000, 0);
+  assert.equal(may(road([1050, 50, 0], [1060, 50, 0])), false);
+  assert.equal(may(road([1050, 50, 0], [1099, 50, 0])), true);
+  assert.equal(may(road([1050, 2, 0], [1060, 50, 0])), true);
+  assert.equal(may(road([1050, 50, 0], [1200, 50, 0])), true);
+  assert.equal(mayJoinAt(null, 0, 0), null);
+});
