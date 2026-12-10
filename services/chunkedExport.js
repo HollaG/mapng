@@ -219,9 +219,7 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
         inShape: full ? null : (gx, gy) => { const l = rows.get(gy - c.y0); if (!l) return false; const x = gx - c.x0; return l.some(([p, q]) => x >= p && x < q); },
       };
     }
-    // (the core in the chunk's own metres, x east and y north of its middle: roads are cut at its edge)
-    const coreM = [(c.core[0] - c.x0 - c.size / 2) * mpp, (c.size / 2 - (c.core[3] - c.y0)) * mpp, (c.core[2] - c.x0 - c.size / 2) * mpp, (c.size / 2 - (c.core[1] - c.y0)) * mpp];
-    await merger.add({ zip, key: c.key, levelName: chunkLevel, offsetM: L.chunkOffsetM(c), minHeight: res.finalMinHeight, coreM, ground });
+    await merger.add({ zip, key: c.key, levelName: chunkLevel, offsetM: L.chunkOffsetM(c), minHeight: res.finalMinHeight, ground });
     stage('merge-chunk-end');
     times.push({ key: c.key, ms: Date.now() - t0 });
     say(`chunk ${c.key} (${k + 1}/${chunks.length}): ${((Date.now() - t0) / 1000).toFixed(1)} s${blended ? ', seam blended toward finished neighbours' : ''}`);

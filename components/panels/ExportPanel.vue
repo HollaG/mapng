@@ -2561,7 +2561,7 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
     // (the progress window's "Settings used")
     exportSettingsShown.value = translateExportSettings(summarizeExportSettings(levelOptions, {
       backgroundPct: td?.backgroundMask ? Math.round(backgroundFraction(rasterizeMask(td.backgroundMask, 256)) * 100) : 0,
-      terrainMode: terrainMode.value, advanced, width: td?.width, metersPerPixel: resolveProcessingMetersPerPixel(td),
+      terrainMode: terrainMode.value, advanced, width: td?.width, height: td?.height, metersPerPixel: resolveProcessingMetersPerPixel(td), chunked: td?.chunked,
     }), t);
 
     // The data step first (usually done already, in the background): the

@@ -39,3 +39,11 @@ test('export settings: translated with the i18n function, text values kept', () 
   assert.equal(shaping.value, 'exportSettings.modeCustomCount:5 / 7');
   assert.equal(out[3].rows.find((r) => r.label === 'exportSettings.levelName').value, 'Solano Avenue');
 });
+
+test('export settings: a chunked level shows its own grid, not its overview\'s', () => {
+  const ctx = { terrainMode: 'ready', advanced: true, width: 4096, metersPerPixel: 12 };
+  const size = (c) => Object.fromEntries(summarizeExportSettings({ ...opts, requestedProcessingMetersPerPixel: undefined }, c).flatMap((x) => x.rows).map((r) => [r.key, r])).size.value.text;
+  assert.equal(size({ ...ctx, chunked: { W: 24576, H: 24576, mpp: 2 } }), '24576 px · 2 m/px · 49 km');
+  assert.equal(size({ ...ctx, chunked: { W: 24576, H: 16384, mpp: 2 } }), '24576 × 16384 px · 2 m/px · 49 × 33 km');
+  assert.equal(size(ctx), '4096 px · 12 m/px · 49 km');
+});
