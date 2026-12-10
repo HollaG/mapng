@@ -923,6 +923,28 @@ local function summary(sm)
 end
 local function newSummary() return { s = 0, n = 0, worst = 0, o33 = 0, o50 = 0, o100 = 0, luaWorst = 0, work = { made = 0, deleted = 0, shapes = 0, fm = 0, fr = 0, swaps = 0, reloads = 0, navs = 0 } } end
 
+-- The engine's own split of the last frame (CPU phases, ms), its largest few as text: Engine.Debug.
+-- getLastPerformanceMetrics, as BeamNG.Earth reads it (frameprofile.lua:2, 52-56; its phase names: 9-14).
+local perfScratch = {}
+local function engineSplit()
+  local eng = rawget(_G, 'Engine')
+  local dbg = eng and eng.Debug
+  if not (dbg and dbg.getLastPerformanceMetrics) then return nil end
+  for k in pairs(perfScratch) do perfScratch[k] = nil end
+  local ok, ret = pcall(dbg.getLastPerformanceMetrics, perfScratch)
+  if not ok then return nil end
+  local t = type(ret) == 'table' and ret or perfScratch
+  local list = {}
+  for name, v in pairs(t) do
+    v = tonumber(v)
+    if type(name) == 'string' and v and v >= 5 then list[#list + 1] = { name, v } end
+  end
+  table.sort(list, function(a, b) return a[2] > b[2] end)
+  local parts = {}
+  for i = 1, math.min(5, #list) do parts[i] = string.format('%s %.0f', list[i][1], list[i][2]) end
+  return #parts > 0 and table.concat(parts, ', ') or 'none over 5 ms'
+end
+
 local function noteFrame(dtReal)
   local prev = S.fw
   S.fw = newFrameWork()
@@ -957,7 +979,9 @@ local function noteFrame(dtReal)
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   local v = veh and veh.getVelocity and veh:getVelocity()
   local kmh = v and math.sqrt(v.x * v.x + v.y * v.y) * 3.6 or 0
+  local split = engineSplit()
   local text = string.format('hitch %.0f ms at %.0f km/h after: %s', ms, kmh, frameWorkText(prev))
+  if split then text = text .. '; engine: ' .. split end
   S.hitches[#S.hitches + 1] = text
   if #S.hitches > 50 then table.remove(S.hitches, 1) end
   log_('W', text)
