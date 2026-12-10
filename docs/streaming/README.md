@@ -9,10 +9,14 @@ Expect the first run to show problems: each test below says what to look at and 
 
 ## What you need
 
-- From `desktop/release/` in the repo checkout (not in git; the session's report names the exact files):
-  - `MapNG-<version>-windows-portable.zip`: the MapNG desktop app with the "Streamed level" option.
-  - `mapng_streamer.zip`: the streamer as a mod of its own. You do not need it for a first test (every streamed level
-    carries its own copy); it is for updating the streamer without exporting the level again.
+- From `desktop/release/` in the repo checkout (not in git), built 2026-12-10 from release/streaming:
+  - `MapNG-0.3.11-stream.1-windows-portable.zip`: the MapNG desktop app with the "Streamed level" option.
+  - `mapng_stream_sample_bukit_timah_1m.zip`: a ready-made streamed level to test the streamer before exporting
+    anything: 3.6 x 3.6 km round Bukit Timah at 1 m/px, Mapterhorn's coarse (19 m) heights, but **made-up** streets,
+    houses and trees on a grid, grey ground (no OSM: it was built where OSM could not be reached). It tests the
+    streaming, not MapNG's look.
+  - `mapng_streamer.zip`: the streamer as a mod of its own. You do not need it (every streamed level carries its own
+    copy); it is for updating the streamer without exporting the level again.
 - BeamNG.drive as you have it (MapNG is checked against 0.40), nothing else from MapNG in the mods folder for the test (the official test levels are
   fine). Free disk: about 1 GB for the small test level; ~30 GB for Singapore at 2 m/px; 60-100 GB at 1 m/px (your C:
   drive is nearly full: check `Documents\BeamNG.drive\` 's drive first, or move the user folder).
@@ -23,7 +27,12 @@ Expect the first run to show problems: each test below says what to look at and 
    installed MapNG; this one does not update itself).
 2. Run `MapNG.exe` in that folder. Windows may warn that the app is unsigned: "More info", "Run anyway".
 
-## 2. Make a small streamed level (the first test)
+## 2a. Quickest first look: the sample level
+
+Put `mapng_stream_sample_bukit_timah_1m.zip` in `Documents\BeamNG.drive\<version>\mods\`, start BeamNG, load
+"mapng_bt_1m" from the level list and do tests 1-4 below. Remove it from the mods folder afterwards.
+
+## 2. Make a small streamed level of your own
 
 1. Setup step: switch to **Advanced**. Under **Limits** tick **Streamed level (experimental)**.
    (Ground as models switches on by itself for these levels.)
