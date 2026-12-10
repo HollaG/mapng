@@ -98,6 +98,12 @@ is where each item's full text, numbers and file names now live.
   (10-11 GB). Fixed: services/chunkedExport.js spreads the cap over the level as a density
   (options.grassClumpMaxPerM2), services/beamngStageObjects.js plants only the chunk's core. Tests in
   tests/grassClumps.test.mjs and tests/chunkedGenerate.test.mjs.
+- **Export memory that glibc keeps (2026-12-10).** The 49 km export's runner climbed ~40 MB a chunk; malloc_trim on
+  the live runner (chunk 45) took it from 6.5 to 5.1 GB, so most of the climb is freed memory glibc holds (dynamic
+  mmap threshold, per-thread arenas). desktop/main.js glibcMallocEnv sets MALLOC_ARENA_MAX / MMAP_THRESHOLD_ /
+  TRIM_THRESHOLD_ for runners on Linux. Owed: the full test suite once run 4 ends (only the desktop tests ran beside
+  it); a shorter export with and without the settings, RSS graphed; Windows' own figure on the user's PC. Smaller,
+  later: staged DecalRoad records in chunkSceneStaging (~2.5 MB a chunk of JS heap) could be packed.
 - **Standing (user, 2026-12-10): every code change that is re-exported ships a fresh Windows 11 x64 portable build**
   with all dependencies copied in (never symlinked node_modules; check the asar holds fs-extra and matches the last
   good listing), sent before the re-run.

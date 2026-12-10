@@ -310,6 +310,21 @@ const linkedFiles = new Map();   // jobId → names linked from a generated terr
 /** The bundled Node with a message channel to this process: spawnNode((execArgv) => args, { execArgv, env, stdio }). */
 const spawnNode = (argsOf, { execArgv = [], ...options }) => spawn(NODE, argsOf(execArgv), { ...options, serialization: 'json', windowsHide: true });
 
+/**
+ * Linux only: glibc's allocator settings for the runner (Windows' and macOS's allocators read none of these).
+ * A 49 km level's export (196 chunks) climbed about 40 MB a chunk in memory that was free but kept by glibc: the
+ * runner held 6.5 GB, and 5.1 GB once malloc_trim gave the free pages back; the container ran out of memory at
+ * chunk 148. The causes: glibc raises its mmap threshold each time a big buffer is freed, so later chunk-sized
+ * buffers land in the main heap, where freed space is rarely returned; and each worker thread gets its own arena.
+ * A fixed threshold sends buffers from 1 MB up to mmap, given back when freed; two arenas; free space over 64 MB at
+ * the heap's top is trimmed. A setting the user already exports is kept.
+ */
+function glibcMallocEnv() {
+  if (process.platform !== 'linux') return {};
+  const want = { MALLOC_ARENA_MAX: '2', MALLOC_MMAP_THRESHOLD_: String(1 << 20), MALLOC_TRIM_THRESHOLD_: String(64 << 20) };
+  return Object.fromEntries(Object.entries(want).filter(([k]) => process.env[k] === undefined));
+}
+
 /** A runner script in the bundled Node, its output logged to export.log in dir. */
 function spawnRunner(script, dir, outputDir = null) {
   // (three quarters of the machine's memory for the JS heap)
@@ -334,6 +349,7 @@ function spawnRunner(script, dir, outputDir = null) {
       // (the download speed limit, KB/s, 0: none: runner/throttle.mjs)
       MAPNG_DOWNLOAD_KBPS: String(downloadKBps()),
       ELECTRON_RUN_AS_NODE: undefined, UV_THREADPOOL_SIZE: String(Math.min(64, os.cpus().length)),
+      ...glibcMallocEnv(),
     },
     // (JSON messages: Electron's V8 and the bundled Node's write different
     // structured-clone versions, so bytes go as base64)
