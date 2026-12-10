@@ -98,7 +98,10 @@ is where each item's full text, numbers and file names now live.
   (10-11 GB). Fixed: services/chunkedExport.js spreads the cap over the level as a density
   (options.grassClumpMaxPerM2), services/beamngStageObjects.js plants only the chunk's core. Tests in
   tests/grassClumps.test.mjs and tests/chunkedGenerate.test.mjs.
-- **Next, after the 49 km export is finished and tuned: streamed levels (user, 2026-12-10).** The whole of Singapore
+- **Standing (user, 2026-12-10): every code change that is re-exported ships a fresh Windows 11 x64 portable build**
+  with all dependencies copied in (never symlinked node_modules; check the asar holds fs-extra and matches the last
+  good listing), sent before the re-run.
+- **Next, after the 49 km export is finished and tuned: streamed levels (user, 2026-12-10).** Goal: the whole of Singapore playable (footbridges off) at MapNG quality, streamed; a local companion server is fine. Start autonomously once the export is tuned; research the mod's code, test, and send everything needed to run it on Windows. The whole of Singapore
   at MapNG quality, streamed in game as BeamNG.Earth streams the Earth, from chunks MapNG pre-generates (no live
   server). On a new branch forked from release/enhance-map. First step: a feasibility test on the user's PC (load
   two exported chunks and a physics TerrainBlock at runtime; measure load time, frame hitches, DecalRoad and
