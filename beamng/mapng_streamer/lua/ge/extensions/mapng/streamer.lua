@@ -107,7 +107,7 @@ local S = nil   -- the level's state (nil: not a streamed level)
 
 local function newFrameWork()
   return { made = {}, newShapes = {}, deleted = 0, cellsRead = 0, forestMade = 0, forestRemoved = 0, forestTypes = {},
-    newTypes = 0, swapMs = nil, urgent = false, reloadMs = nil, navMs = nil, grass = false, luaMs = 0 }
+    newTypes = 0, swapMs = nil, urgent = false, reloadMs = nil, navMs = nil, grass = false, luaMs = 0, vehicles = 0 }
 end
 
 -- A frame's work record as one line (the hitch log).
@@ -130,6 +130,9 @@ local function frameWorkText(fw)
   if fw.reloadMs then parts[#parts + 1] = string.format('collision reload %.1f ms', fw.reloadMs) end
   if fw.navMs then parts[#parts + 1] = string.format('road graph map.reset %.1f ms', fw.navMs) end
   if fw.grass then parts[#parts + 1] = 'grass rebuilt' end
+  -- (not ours, but beside it: vehicles spawned, removed, or traffic's pooled cars shown / hidden; BeamNG.Earth notes
+  -- them for a slow frame too: core.lua:4571-4575, GitHub #594 "freezes as traffic despawns")
+  if fw.vehicles > 0 then parts[#parts + 1] = 'vehicles spawned / removed / shown / hidden ' .. fw.vehicles end
   if #parts == 0 then return string.format('nothing (Lua %.1f ms)', fw.luaMs) end
   return table.concat(parts, '; ') .. string.format(' (Lua %.1f ms)', fw.luaMs)
 end
@@ -1212,6 +1215,11 @@ function M.onUpdate(dtReal)
     if (S.errors % 100) == 1 then log_('E', 'update: ' .. tostring(err)) end
   end
 end
+
+local function noteVehicle() if S and S.fw then S.fw.vehicles = S.fw.vehicles + 1 end end
+M.onVehicleSpawned = noteVehicle
+M.onVehicleDestroyed = noteVehicle
+M.onVehicleActiveChanged = noteVehicle
 
 -- ── console ──────────────────────────────────────────────────────────────────
 
