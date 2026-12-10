@@ -80,7 +80,8 @@ M.cfg = {
   forestNewTypesPerFrame = 2,
   -- The hitch log: a frame longer than hitchMs is logged ('W', mapngStreamer) with what the streamer did the frame
   -- before it (the engine's tick that ran long followed that Lua), or 'nothing' (then the hitch is not ours).
-  hitchMs = 150,
+  hitchMs = 100,
+  summaryS = 10,           -- every this many seconds a line: frames, the worst, how many over 33 / 50 / 100 ms, the work done
 }
 M.radii = {}
 
@@ -911,12 +912,45 @@ end
 
 -- The hitch log: dtReal is the frame that just ended, whose engine tick followed the last onUpdate's Lua; a long one
 -- is logged with that Lua's work (the frame record), kept in S.hitches (the last 50) and counted in the stats.
+-- The frame is timed with our own hptimer between two onUpdates, as BeamNG.Earth does (core.lua:952, 3271, 3296), not
+-- with dtReal (in game 2026-12-10: a stuttering drive logged no frame over 150 ms by dtReal).
+local frameTimer = nil
+local function summary(sm)
+  local w = sm.work
+  log_('I', string.format('last %.0f s: %d frames, worst %.0f ms, %d over 33 ms, %d over 50 ms, %d over 100 ms; made %d, deleted %d, new shapes %d, forest +%d -%d, swaps %d, reloads %d, road graphs %d; Lua worst %.1f ms',
+    sm.s, sm.n, sm.worst, sm.o33, sm.o50, sm.o100, w.made, w.deleted, w.shapes, w.fm, w.fr, w.swaps, w.reloads, w.navs, sm.luaWorst))
+end
+local function newSummary() return { s = 0, n = 0, worst = 0, o33 = 0, o50 = 0, o100 = 0, luaWorst = 0, work = { made = 0, deleted = 0, shapes = 0, fm = 0, fr = 0, swaps = 0, reloads = 0, navs = 0 } } end
+
 local function noteFrame(dtReal)
   local prev = S.fw
   S.fw = newFrameWork()
-  local ms = (dtReal or 0) * 1000
+  if frameTimer == nil then
+    local hp = rawget(_G, 'hptimer')
+    local ok, t = false, nil
+    if hp then ok, t = pcall(hp) end
+    frameTimer = (ok and t and t.stopAndReset) and t or false
+    if frameTimer then frameTimer:stopAndReset(); return end
+  end
+  local ms = frameTimer and frameTimer:stopAndReset() or (dtReal or 0) * 1000
   S.stats.framesTimed = S.stats.framesTimed + 1
-  if ms < M.cfg.hitchMs or now() - S.started < 5 then return end
+  if now() - S.started < 5 then return end
+  -- the summary
+  local sm = S.summary or newSummary(); S.summary = sm
+  sm.s, sm.n = sm.s + ms / 1000, sm.n + 1
+  if ms > sm.worst then sm.worst = ms end
+  if ms > 33 then sm.o33 = sm.o33 + 1 end
+  if ms > 50 then sm.o50 = sm.o50 + 1 end
+  if ms > 100 then sm.o100 = sm.o100 + 1 end
+  if prev.luaMs > sm.luaWorst then sm.luaWorst = prev.luaMs end
+  local w = sm.work
+  for _, n in pairs(prev.made) do w.made = w.made + n end
+  w.deleted, w.shapes, w.fm, w.fr = w.deleted + prev.deleted, w.shapes + #prev.newShapes, w.fm + prev.forestMade, w.fr + prev.forestRemoved
+  if prev.swapMs then w.swaps = w.swaps + 1 end
+  if prev.reloadMs then w.reloads = w.reloads + 1 end
+  if prev.navMs then w.navs = w.navs + 1 end
+  if sm.s >= M.cfg.summaryS then summary(sm); S.summary = newSummary() end
+  if ms < M.cfg.hitchMs then return end
   S.stats.hitches = S.stats.hitches + 1
   if ms > S.stats.hitchMaxMs then S.stats.hitchMaxMs = ms end
   local veh = getPlayerVehicle and getPlayerVehicle(0)

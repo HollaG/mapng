@@ -148,7 +148,7 @@ map = {
 counts.grassFlushes = 0
 function flushGroundCoverGrids() counts.grassFlushes = counts.grassFlushes + 1 end
 Sim = { getDataBlockSet = function() return { addObject = function() end } end }
-function log(l, tag, msg) if l == 'E' then io.stderr:write('[E] ' .. msg .. '\n') end end
+function log(l, tag, msg) if l == 'E' then io.stderr:write('[E] ' .. msg .. '\n') elseif os.getenv('SIM_LOG') then io.stderr:write('[' .. l .. '] ' .. msg .. '\n') end end
 core_levels = { getLevelName = function() return level end }
 function getMissionFilename() return '/levels/' .. level .. '/main.level.json' end
 local clockT = 0
