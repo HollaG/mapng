@@ -10,7 +10,7 @@ Expect the first run to show problems: each test below says what to look at and 
 ## What you need
 
 - From `desktop/release/` in the repo checkout (not in git), built 2026-12-10 from release/streaming:
-  - `MapNG-0.3.11-stream.3-windows-portable.zip`: the MapNG desktop app with the "Streamed level" option.
+  - `MapNG-0.3.11-stream.4-windows-portable.zip`: the MapNG desktop app with the "Streamed level" option.
   - `mapng_stream_sample_holland_1m.zip`: a ready-made streamed level to test the streamer before exporting
     anything: Holland Village / Farrer Road / the PIE, 2.56 x 2.56 km at 1 m/px, made by MapNG's own Generate and
     Export from real OpenStreetMap data (51 k nodes, 45 bridges), satellite ground and the app's default elevation
