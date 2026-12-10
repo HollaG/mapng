@@ -29,6 +29,7 @@
 local M = {}
 
 local core = require('mapng/streamcore')
+local gcpace = require('mapng/gcpace')     -- Lua garbage collection pacing (BeamNG.Earth gcpace.lua, MIT)
 
 local LOG = 'mapngStreamer'
 local function log_(level, msg) if log then log(level, LOG, msg) else print(LOG .. ': ' .. msg) end end
@@ -64,6 +65,13 @@ M.cfg = {
   navWindowM = 1100,
   navMoveM = 400,
   navSnapM = 2,
+  navEdgeM = 60,           -- the graph only this far inside the physics block (BeamNG.Earth navgraph.lua:16 EDGE_M)
+  -- Traffic (BeamNG.Earth navgraph.lua:45-47, 1072-1116, 1268-1274): the player's choice is held at level start
+  -- (freeroam would spawn it before our first graph: in game 2026-12-10, ten cars and "no road network exists", the
+  -- worst stutter), started once the first graph is in; an AI car within trafficGuardM of the block's edge is
+  -- respawned on the graph (gameplay_traffic.forceTeleport), looked at every trafficGuardS.
+  trafficGuardM = 40,
+  trafficGuardS = 0.5,
   rebaseM = 0,             -- move the world back to the origin past this distance (0: never; try 14000)
   checkEveryS = 0.25,      -- how often the wanted sets are worked out
   composeRows = 32,
@@ -80,7 +88,17 @@ M.cfg = {
   forestNewTypesPerFrame = 2,
   -- The hitch log: a frame longer than hitchMs is logged ('W', mapngStreamer) with what the streamer did the frame
   -- before it (the engine's tick that ran long followed that Lua), or 'nothing' (then the hitch is not ours).
+  -- Load radius caps (m) over the package's radii, by kind: the roads fade out by 400 m (the export's distanceFade 250 +
+  -- 150) but were made out to 1.5 km, ~8,600 DecalRoads in Holland Village; BeamNG.Earth makes its road chunks within
+  -- 640 m and drops them at 960 m (roads.lua; lod-research.md §2). The road graph still reads every road (the cells
+  -- are read to the largest radius).
+  radiusCaps = { road = 700 },
   hitchMs = 100,
+  -- The engine's deferred work for what we made (BeamNG.Earth governor.lua:56-62, 426-436: new shapes, materials and
+  -- textures cost the NEXT frame's engine "Ticking" 50-250 ms, unseen by the Lua budget): each frame's Ticking beyond
+  -- engineFreeMs is a debt, at most engineMaxDebtMs, paid from the next frames' budgets before any new work.
+  engineFreeMs = 2.0,
+  engineMaxDebtMs = 50.0,
   summaryS = 10,           -- every this many seconds a line: frames, the worst, how many over 33 / 50 / 100 ms, the work done
 }
 M.radii = {}
@@ -221,6 +239,8 @@ local function swapBlock(job)
   S.blockFile = path
   S.block = { gx0 = job.gx0, gy0 = job.gy0 }
   S.stats.swaps = S.stats.swaps + 1
+  -- (the graph is clipped to the block: made again for the new one; BeamNG.Earth re-clips when its block moves)
+  S.navAt, S.navJob = nil, nil
   -- every GroundCover cell on the block is dropped by the move; regenerated before this frame is drawn
   -- (BeamNG.Earth groundcover.lua:9-15, 150-154: flushGroundCoverGrids, needs CPU placement, set at export)
   if rawget(_G, 'flushGroundCoverGrids') then
@@ -420,6 +440,38 @@ local function forestFill(fc, deadline, clock, cap)
   return false
 end
 
+-- Every forest item type of the level loaded under the loading screen (BeamNG.Earth trees.lua:1772-1790, its "warm-up"):
+-- a type's first item costs the engine's tick 10-200 ms (its shape and materials), which while driving made ~30
+-- frames of 50-400 ms after each load there. One item of each, in a Forest of its own, WARM_DEPTH_M under the spawn
+-- on a grid WARM_GRID_M apart (all at one point made the engine's forest cells split without end: their 2026-11-14
+-- soak); non-colliding copies, so the static collision stays as it was. Kept for the session.
+local WARM_DEPTH_M, WARM_GRID_M, WARM_GRID_N = 1500, 3.0, 24
+local function warmForestTypes()
+  local text = readFile('/levels/' .. S.levelName .. '/art/forest/managedItemData.json')
+  local ok, types = pcall(decodeJson, text or '')
+  if not ok or type(types) ~= 'table' then return 0 end
+  local names = {}
+  for name in pairs(types) do if not core.isGrassType(name) then names[#names + 1] = name end end
+  table.sort(names)
+  if #names == 0 then return 0 end
+  local f = forestFromPool()
+  local fd = f:getData()
+  local sp = S.man.spawn or { 0, 0, 0 }
+  local m, v = MatrixF(true), vec3(0, 0, 0)
+  v:set(1, 0, 0); m:setColumn(0, v); v:set(0, 1, 0); m:setColumn(1, v); v:set(0, 0, 1); m:setColumn(2, v)
+  local n = 0
+  for i, name in ipairs(names) do
+    local d = itemType(name, false)
+    if d then
+      local gx, gy = (i - 1) % WARM_GRID_N, math.floor((i - 1) / WARM_GRID_N)
+      v:set(sp[1] - S.ox + gx * WARM_GRID_M, sp[2] - S.oy + gy * WARM_GRID_M, (sp[3] or 0) - WARM_DEPTH_M); m:setPosition(v)
+      if pcall(function() return fd:createNewItem(d, m, 1) end) then n = n + 1; S.typesSeen[name] = true end
+    end
+  end
+  S.warmForest = f
+  return n
+end
+
 -- Remove up to `cap` of a dropped cell's items; returns how many (its Forest goes back to the pool once empty).
 local function forestClear(fc, cap)
   local n = 0
@@ -464,6 +516,7 @@ end
 
 local rebuildGrass     -- (defined with the grass below; start calls it)
 local function start(levelName)
+  gcpace.reset()        -- (the level's load ran full collections of its own: estimate afresh, as BeamNG.Earth core.lua:3673)
   local man = loadManifest(levelName)
   if not man then S = nil; return end
   local fr = core.frame(man)
@@ -491,6 +544,10 @@ local function start(levelName)
   end
   M.radii = {}
   for k, v in pairs(man.radii or {}) do M.radii[k] = { load = v.load, collide = v.collide } end
+  for k, cap in pairs(M.cfg.radiusCaps or {}) do
+    local r = M.radii[k]
+    if r and r.load and r.load > cap then r.load = cap end
+  end
   local userCfg = '/levels/' .. levelName .. '/stream/settings.json'
   if FS:fileExists(userCfg) then
     local ok, u = pcall(decodeJson, readFile(userCfg))
@@ -516,6 +573,11 @@ local function start(levelName)
     log_('W', 'no TerrainBlock in the level: the ground has no collision')
   end
   if M.cfg.grassShare ~= 1 then rebuildGrass() end
+  do
+    local okW, nW = pcall(warmForestTypes)
+    if okW then S.stats.warmedTypes = nW; if nW > 0 then log_('I', 'forest item types loaded under the loading screen: ' .. nW) end
+    else log_('W', 'forest warm-up: ' .. tostring(nW)) end
+  end
   log_('I', string.format('streamed level %s: %d ground cells, %d object cells, block %d samples at %.2f m', levelName,
     #(man.ground.cells or {}), (function() local n = 0; for _ in pairs(man.objects.cells) do n = n + 1 end; return n end)(), fr.blockPx, fr.mpp))
 end
@@ -759,6 +821,7 @@ end
 -- The graph handed to the game, with what BeamNG.Earth does round it (navgraph.lua:627-690): the signals reset first,
 -- the UI not sent the whole map, the same node table object kept across resets (traffic caches it), every vehicle
 -- told to fetch the new map, the minimap's road index reset.
+local releaseTraffic     -- (defined with the traffic below; the first graph's apply calls it)
 local function applyNav(res)
   local clock = newClock()
   local ts = rawget(_G, 'core_trafficSignals')
@@ -792,17 +855,74 @@ local function applyNav(res)
   S.stats.navMs = clock()
   S.fw.navMs = S.stats.navMs
   S.stats.navApplies = (S.stats.navApplies or 0) + 1
+  releaseTraffic()
   S.stats.navNodes, S.stats.navEdges, S.stats.navSnapped = res.nodeCount, res.edgeCount, res.snapped
 end
 
 -- Each frame: start a graph when the car is navMoveM from the last one's middle (and the cells near it are read), work
 -- on it within the budget, hand it over when done.
+-- ── traffic (BeamNG.Earth navgraph.lua) ─────────────────────────────────────
+
+-- The player's traffic choice, held from level start until our first graph (module level: it is taken before S).
+local heldTraffic = nil   -- { opts = freeroam's options table, v = their values, choice = { traffic, police, amount } }
+
+local function holdTraffic()
+  local fr = rawget(_G, 'freeroam_freeroam')
+  local o = fr and fr.spawningOptionsHelper
+  if type(o) ~= 'table' then return end
+  if heldTraffic and heldTraffic.opts == o then return end      -- (level start runs twice: navgraph.lua:1091)
+  heldTraffic = { opts = o, v = { o.trafficMode, o.trafficParked, o.trafficPolice },
+    choice = { traffic = o.trafficMode == 'enabled', police = o.trafficPolice == 'enabled', amount = tonumber(o.trafficAmount) or -1 } }
+  o.trafficMode, o.trafficParked, o.trafficPolice = 'disabled', 'disabled', 'disabled'
+  log_('I', string.format('traffic held until the first road graph (the player chose traffic %s, police %s)',
+    tostring(heldTraffic.choice.traffic), tostring(heldTraffic.choice.police)))
+end
+
+function releaseTraffic()
+  local h = heldTraffic
+  if not h then return end
+  heldTraffic = nil
+  h.opts.trafficMode, h.opts.trafficParked, h.opts.trafficPolice = h.v[1], h.v[2], h.v[3]
+  local gt = rawget(_G, 'gameplay_traffic')
+  if h.choice.traffic and gt and gt.setupTraffic and (not gt.getState or gt.getState() ~= 'on') then
+    local ok, err = pcall(gt.setupTraffic, h.choice.amount ~= 0 and h.choice.amount or -1, { police = h.choice.police })
+    log_(ok and 'I' or 'W', ok and 'traffic started on the road graph' or ('setupTraffic: ' .. tostring(err)))
+  end
+end
+
+-- Every trafficGuardS: an AI car near or past the block's edge (where the ground ends) respawned on the graph.
+local function guardTraffic()
+  local gt = rawget(_G, 'gameplay_traffic')
+  if not (gt and gt.getTrafficData and gt.forceTeleport and S.block) then return end
+  if gt.getState and gt.getState() ~= 'on' then return end
+  local t = now()
+  if t < (S.guardAt or 0) then return end
+  S.guardAt = t + M.cfg.trafficGuardS
+  local player = getPlayerVehicle and getPlayerVehicle(0)
+  local pid = player and player:getID() or -1
+  for id, td in pairs(gt.getTrafficData() or {}) do
+    if id ~= pid and not (type(td) == 'table' and td.isAi == false) then
+      local o = getObjectByID and getObjectByID(id) or scenetree.findObjectById(id)
+      if o and (not o.getActive or o:getActive()) then
+        local p = o:getPosition()
+        if core.insideBlock(S.fr, S.block.gx0, S.block.gy0, p.x + S.ox, p.y + S.oy) < M.cfg.trafficGuardM then
+          local ok = pcall(gt.forceTeleport, id)
+          if ok then S.stats.trafficRespawns = (S.stats.trafficRespawns or 0) + 1 end
+        end
+      end
+    end
+  end
+end
+
 local function maybeNavgraph(x, y, deadline, clock)
   if not M.cfg.navgraph then return end
   if not S.navJob then
-    if S.navAt and math.max(math.abs(x - S.navAt[1]), math.abs(y - S.navAt[2])) < M.cfg.navMoveM then return end
+    -- (with a block the graph is its box less navEdgeM, made again at each block move (S.navAt cleared): BeamNG.Earth
+    -- re-clips when its block moves, navgraph.lua:38-41; without one, every navMoveM of driving)
+    if S.navAt and (S.block or math.max(math.abs(x - S.navAt[1]), math.abs(y - S.navAt[2])) < M.cfg.navMoveM) then return end
     if next(S.cellQueue) then return end      -- (wait for the cells near the car to be read)
-    local job = core.newNavJob(allRecs(), x, y, M.cfg.navWindowM, S.leftHand, M.cfg.navSnapM, vec3)
+    local clip = S.block and { core.blockBox(S.fr, S.block.gx0, S.block.gy0, M.cfg.navEdgeM) } or nil
+    local job = core.newNavJob(allRecs(), x, y, M.cfg.navWindowM, S.leftHand, M.cfg.navSnapM, vec3, clip)
     S.navJob = { job = job, co = coroutine.create(function() return job:run(coroutine.yield) end), x = x, y = y, ms = 0 }
   end
   local j = S.navJob
@@ -877,8 +997,8 @@ local function rebase(x, y)
     -- the vehicle's recovery points, in the old frame (rebase.lua:133-160, translation only)
     pcall(veh.queueLuaCommand, veh, string.format([[
 local dx, dy = %.17g, %.17g
-local function map(pt) if type(pt) == 'table' and pt.pos then pt.pos = vec3(pt.pos.x - dx, pt.pos.y - dy, pt.pos.z) end end
-if recovery then local d = recovery.recoveryPoints; if d and d.head and d.tail then for i = d.head + 1, d.tail do map(d[i]) end end; map(recovery.homePoint) end]], dx, dy))
+local function shiftPt(pt) if type(pt) == 'table' and pt.pos then pt.pos = vec3(pt.pos.x - dx, pt.pos.y - dy, pt.pos.z) end end
+if recovery then local d = recovery.recoveryPoints; if d and d.head and d.tail then for i = d.head + 1, d.tail do shiftPt(d[i]) end end; shiftPt(recovery.homePoint) end]], dx, dy))
   end
   S.ox, S.oy = nox, noy
   if S.block then composeNow(S.block.gx0, S.block.gy0) end
@@ -898,12 +1018,26 @@ local function levelNameNow()
   return nil
 end
 
-function M.onClientPostStartMission()
-  local name = levelNameNow()
-  if name then start(name) end
+-- Before the level loads (freeroam spawns its traffic at camera-ready, which can come before onClientPostStartMission):
+-- a streamed level's traffic is held (BeamNG.Earth core.lua:3733-3738).
+function M.onClientPreStartMission(levelPath)
+  local name = type(levelPath) == 'string' and levelPath:match('/levels/([^/]+)/')
+  if name and FS and FS:fileExists('/levels/' .. name .. '/stream/manifest.json') then pcall(holdTraffic) end
 end
 
-function M.onClientEndMission() S = nil end
+function M.onClientPostStartMission()
+  local name = levelNameNow()
+  if name then
+    if FS and FS:fileExists('/levels/' .. name .. '/stream/manifest.json') then pcall(holdTraffic) end
+    start(name)
+  end
+end
+
+function M.onClientEndMission()
+  -- (the player's options back as they chose them, if no graph came)
+  if heldTraffic then local h = heldTraffic; heldTraffic = nil; h.opts.trafficMode, h.opts.trafficParked, h.opts.trafficPolice = h.v[1], h.v[2], h.v[3] end
+  S = nil
+end
 
 function M.onExtensionLoaded()
   -- (loaded after the level started: a reload of this extension)
@@ -918,8 +1052,9 @@ end
 local frameTimer = nil
 local function summary(sm)
   local w = sm.work
-  log_('I', string.format('last %.0f s: %d frames, worst %.0f ms, %d over 33 ms, %d over 50 ms, %d over 100 ms; made %d, deleted %d, new shapes %d, forest +%d -%d, swaps %d, reloads %d, road graphs %d; Lua worst %.1f ms',
-    sm.s, sm.n, sm.worst, sm.o33, sm.o50, sm.o100, w.made, w.deleted, w.shapes, w.fm, w.fr, w.swaps, w.reloads, w.navs, sm.luaWorst))
+  log_('I', string.format('last %.0f s: %d frames, worst %.0f ms, %d over 33 ms, %d over 50 ms, %d over 100 ms; made %d, deleted %d, new shapes %d, forest +%d -%d, swaps %d, reloads %d, road graphs %d; Lua worst %.1f ms; engine Ticking worst %.0f ms, %.0f ms over %g charged as debt',
+    sm.s, sm.n, sm.worst, sm.o33, sm.o50, sm.o100, w.made, w.deleted, w.shapes, w.fm, w.fr, w.swaps, w.reloads, w.navs, sm.luaWorst,
+    sm.tickWorst or 0, sm.debt or 0, M.cfg.engineFreeMs))
 end
 local function newSummary() return { s = 0, n = 0, worst = 0, o33 = 0, o50 = 0, o100 = 0, luaWorst = 0, work = { made = 0, deleted = 0, shapes = 0, fm = 0, fr = 0, swaps = 0, reloads = 0, navs = 0 } } end
 
@@ -945,6 +1080,19 @@ local function engineSplit()
   return #parts > 0 and table.concat(parts, ', ') or 'none over 5 ms'
 end
 
+-- The last frame's engine "Ticking" (ms), as BeamNG.Earth reads it (core.lua:3215-3219); nil without the metrics.
+local tickScratch = {}
+local function engineTickMs()
+  local eng = rawget(_G, 'Engine')
+  local dbg = eng and eng.Debug
+  if not (dbg and dbg.getLastPerformanceMetrics) then return nil end
+  for k in pairs(tickScratch) do tickScratch[k] = nil end
+  local ok, ret = pcall(dbg.getLastPerformanceMetrics, tickScratch)
+  if not ok then return nil end
+  local t = type(ret) == 'table' and ret or tickScratch
+  return tonumber(t.Ticking)
+end
+
 local function noteFrame(dtReal)
   local prev = S.fw
   S.fw = newFrameWork()
@@ -957,6 +1105,17 @@ local function noteFrame(dtReal)
   end
   local ms = frameTimer and frameTimer:stopAndReset() or (dtReal or 0) * 1000
   S.stats.framesTimed = S.stats.framesTimed + 1
+  local tick = engineTickMs()
+  -- (charged only after a frame that made or removed something: the engine's tick then pays for our work; a quiet
+  -- frame's tick is the engine's own and must not hold the streaming back)
+  local ours = prev.deleted > 0 or prev.forestMade > 0 or prev.forestRemoved > 0 or next(prev.made) ~= nil or prev.swapMs ~= nil
+  if tick and ours then
+    local d = tick - M.cfg.engineFreeMs
+    if d > 0 then
+      S.debt = math.min(M.cfg.engineMaxDebtMs, (S.debt or 0) + d)
+      S.stats.engineDebtMs = (S.stats.engineDebtMs or 0) + d
+    end
+  end
   if now() - S.started < 5 then return end
   -- the summary
   local sm = S.summary or newSummary(); S.summary = sm
@@ -966,6 +1125,8 @@ local function noteFrame(dtReal)
   if ms > 50 then sm.o50 = sm.o50 + 1 end
   if ms > 100 then sm.o100 = sm.o100 + 1 end
   if prev.luaMs > sm.luaWorst then sm.luaWorst = prev.luaMs end
+  if tick and tick > (sm.tickWorst or 0) then sm.tickWorst = tick end
+  if tick and ours and tick > M.cfg.engineFreeMs then sm.debt = (sm.debt or 0) + tick - M.cfg.engineFreeMs end
   local w = sm.work
   for _, n in pairs(prev.made) do w.made = w.made + n end
   w.deleted, w.shapes, w.fm, w.fr = w.deleted + prev.deleted, w.shapes + #prev.newShapes, w.fm + prev.forestMade, w.fr + prev.forestRemoved
@@ -982,6 +1143,13 @@ local function noteFrame(dtReal)
   local split = engineSplit()
   local text = string.format('hitch %.0f ms at %.0f km/h after: %s', ms, kmh, frameWorkText(prev))
   if split then text = text .. '; engine: ' .. split end
+  -- (the game's full Lua collection in this frame: the heap fell since our last update, gcpace.lua)
+  if S.heapEnd then
+    local kb = collectgarbage('count')
+    if S.heapEnd - kb >= gcpace.FULL_MIN_KB and kb < S.heapEnd * gcpace.FULL_DROP then
+      text = text .. string.format('; a full Lua garbage collection ran (heap %.0f -> %.0f MB)', S.heapEnd / 1024, kb / 1024)
+    end
+  end
   S.hitches[#S.hitches + 1] = text
   if #S.hitches > 50 then table.remove(S.hitches, 1) end
   log_('W', text)
@@ -1019,11 +1187,26 @@ function M.onUpdate(dtReal)
     local t = now()
     if t - S.lastCheck >= M.cfg.checkEveryS then S.lastCheck = t; plan(x, y, speed) end
     S.filling = (t - S.started < 10) or (#S.createQ > 200)
-    work(core.budgetFor(M.cfg, speed, S.still, S.filling), x, y, speed)
+    -- (the engine's debt first: what is left of the budget after paying it, BeamNG.Earth governor.lua:346, 433)
+    local budget = core.budgetFor(M.cfg, speed, S.still, S.filling)
+    if (S.debt or 0) > 0 then
+      local pay = math.min(S.debt, budget)
+      S.debt = S.debt - pay; budget = budget - pay
+    end
+    work(budget, x, y, speed)
     maybeReload()
     do local c = newClock(); maybeNavgraph(x, y, core.budgetFor(M.cfg, speed, S.still, S.filling), c) end
+    pcall(guardTraffic)
   end)
   if S and S.fw then S.fw.luaMs = luaClock() end
+  -- the game's full Lua collections kept out of play (gcpace.lua): after the frame's own work, as BeamNG.Earth
+  if S then
+    local sta = rawget(_G, 'simTimeAuthority')
+    local paused = sta and sta.getPause and sta.getPause() or false
+    local okG, spent, from, to = pcall(gcpace.update, now(), paused)
+    if okG and from then S.stats.gcFulls = (S.stats.gcFulls or 0) + 1 end
+    S.heapEnd = collectgarbage('count')
+  end
   if not ok then
     S.errors = (S.errors or 0) + 1
     if (S.errors % 100) == 1 then log_('E', 'update: ' .. tostring(err)) end
@@ -1039,7 +1222,7 @@ function M.status()
     objectCells = (function() local n = 0; for _ in pairs(S.cellRecs) do n = n + 1 end; return n end)(),
     forestCells = (function() local n = 0; for _ in pairs(S.forestCells) do n = n + 1 end; return n end)(),
     queued = { create = #S.createQ, delete = #S.deleteQ, solid = #S.solidQ, forestDropping = #S.forestDropping },
-    errors = S.errors, stats = S.stats, hitches = S.hitches,
+    errors = S.errors, stats = S.stats, hitches = S.hitches, gc = gcpace.status(),
     cfg = M.cfg, radii = M.radii,
   }
   if dump then dump(st) else print(st) end

@@ -135,6 +135,12 @@ map = {
       end
     end
     if n > counts.navMaxNodes then counts.navMaxNodes = n end
+    -- every node inside the physics block less its margin (the clip; 1 m slack)
+    local st = package.loaded['mapng/streamer'] and package.loaded['mapng/streamer']._state()
+    if st and st.block then
+      local x0, y0, x1, y1 = package.loaded['mapng/streamcore'].blockBox(st.fr, st.block.gx0, st.block.gy0, package.loaded['mapng/streamer'].cfg.navEdgeM - 1)
+      for _, nd in pairs(nodes) do if nd.pos.x < x0 or nd.pos.x > x1 or nd.pos.y < y0 or nd.pos.y > y1 then counts.navOutside = counts.navOutside + 1 end end
+    end
     -- loadMap empties the old node table first, then installs the new one (BeamNG.Earth research 2026-10-10 §2.7.2)
     for k in pairs(mapNow.nodes) do mapNow.nodes[k] = nil end
     mapNow = { nodes = nodes }
@@ -177,12 +183,33 @@ local vehicle = {
   -- (a rebase moves the car in the world, not on the map: its level position stays)
   setClusterPosRelRot = function() counts.vehicleMoves = counts.vehicleMoves + 1 end,
   queueLuaCommand = function() end,
+  getID = function() return 1 end,
 }
+-- ── the game's traffic (gameplay/traffic.lua) and freeroam's level-start choice, faked ──
+-- One AI car, first standing where the ground is not (off the map): the streamer must hold the traffic until its first
+-- road graph (BeamNG.Earth navgraph.lua:1072-1116), then respawn that car (forceTeleport) onto the graph.
+counts.trafficSetups, counts.trafficEarly, counts.trafficTeleports, counts.navOutside = 0, 0, 0, 0
+freeroam_freeroam = { spawningOptionsHelper = { trafficMode = 'enabled', trafficParked = 'enabled', trafficPolice = 'disabled', trafficAmount = 5 } }
+local trafficState = 'off'
+local aiCar = { x = 1e5, y = 1e5 }
+local aiObj = { getPosition = function() local ox, oy = origin(); return { x = aiCar.x - ox, y = aiCar.y - oy, z = 0 } end, getActive = function() return true end }
+gameplay_traffic = {
+  getState = function() return trafficState end,
+  setupTraffic = function() counts.trafficSetups = counts.trafficSetups + 1; if counts.navResets == 0 then counts.trafficEarly = counts.trafficEarly + 1 end; trafficState = 'on' end,
+  getTrafficData = function() return { [2] = { isAi = true } } end,
+  forceTeleport = function() counts.trafficTeleports = counts.trafficTeleports + 1; aiCar.x, aiCar.y = car.x, car.y end,
+}
+-- the engine's frame metrics (Engine.Debug.getLastPerformanceMetrics): a heavy 40 ms "Ticking" every frame, so the
+-- engine debt (streamer cfg engineFreeMs) is charged after every frame of ours; the drive's checks must still pass
+Engine = { Debug = { getLastPerformanceMetrics = function(t) t.Ticking = 40; t.Render = 5; return t end } }
+function getObjectByID(id) if id == 2 then return aiObj elseif id == 1 then return vehicle end end
 function getPlayerVehicle() return vehicle end
 function getAllVehicles() return { vehicle } end
 
 local streamer = require('mapng/streamer')
 local core = streamer._core
+streamer.onClientPreStartMission('/levels/' .. level .. '/main.level.json')
+if freeroam_freeroam.spawningOptionsHelper.trafficMode ~= 'disabled' then fail('traffic not held at level start') end
 streamer.onClientPostStartMission()
 local S = streamer._state()
 assert(S, 'the streamer did not start')
@@ -310,19 +337,27 @@ car.x, car.y = far, far
 for _ = 1, 3000 do frame() end
 local left = liveObjects()
 if left > 0 then fail(left .. ' object(s) left when every cell is far') end
-if counts.items - counts.itemsRemoved > 0 then fail((counts.items - counts.itemsRemoved) .. ' forest item(s) left') end
+-- (the warm-up's items, one a type under the spawn, stay for the session: streamer warmForestTypes)
+local warmed = streamer._state().stats.warmedTypes or 0
+if counts.items - counts.itemsRemoved - warmed > 0 then fail((counts.items - counts.itemsRemoved - warmed) .. ' forest item(s) left') end
+if warmed < 1 then fail('no forest item type warmed at the start') end
 
 local st = streamer._state().stats
 if counts.navBad > 0 then fail(counts.navBad .. ' bad graph node(s) or edge(s)') end
 if frames > 1200 and streamer._state().stats.hitches < 1 then fail('no long frame logged by the hitch log') end
 for _, h in ipairs(streamer._state().hitches or {}) do if not h:match('^hitch %d+ ms at %d+ km/h after: .+%(Lua %d') then fail('hitch line: ' .. h) end end
+if counts.navOutside > 0 then fail(counts.navOutside .. ' road graph node(s) outside the physics block') end
+if counts.trafficEarly > 0 then fail('traffic started before the first road graph') end
+if counts.navResets > 0 and counts.trafficSetups ~= 1 then fail(counts.trafficSetups .. ' traffic setups (1 wanted, after the first graph)') end
+if counts.navResets > 0 and counts.trafficTeleports < 1 then fail('the AI car off the ground was never respawned') end
+if counts.navResets > 0 and freeroam_freeroam.spawningOptionsHelper.trafficMode ~= 'enabled' then fail('the player\'s traffic choice was not given back') end
 if counts.navStale > 0 then fail(counts.navStale .. ' frame(s) where the traffic\'s node table lacked the live graph\'s nodes') end
 if counts.grassFlushes < counts.swaps then fail(string.format('%d block swaps, %d grass flushes', counts.swaps, counts.grassFlushes)) end
 if groundCovers() ~= #(man.groundCover or {}) then fail(string.format('%d GroundCover objects, %d in the level', groundCovers(), #(man.groundCover or {}))) end
 local result = {
   frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
-  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navStale = counts.navStale, hitches = streamer._state().stats.hitches, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
+  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navStale = counts.navStale, warmed = streamer._state().stats.warmedTypes or 0, navOutside = counts.navOutside, trafficSetups = counts.trafficSetups, trafficTeleports = counts.trafficTeleports, hitches = streamer._state().stats.hitches, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }
 local parts = {}
 for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, tostring(v)) end

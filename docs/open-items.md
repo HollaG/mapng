@@ -1,6 +1,6 @@
 # MapNG open items
 
-Last reviewed: 2026-12-09 (dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
+Last reviewed: 2026-12-10 (streaming entry; dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
 
 The short "now" board: current work, what waits on someone, and checks owed on shipped work. The other tracking
 files: `refs/output/backlog.md` holds everything wanted later, by area; `refs/output/releases.md` what shipped;
@@ -137,9 +137,21 @@ is where each item's full text, numbers and file names now live.
   - Decision (user, 2026-12-10): grass as BeamNG.Earth does it: the game's GroundCover on the hidden TerrainBlock's
     layers, flushGroundCoverGrids at every block move, no grass clumps in a streamed level (design.md 3.9, 10b). To
     copy into refs/output/decisions.md (not in the cloud container). Seen: a 1.04 m road step at a seam on Farrer Road (the chunked export's, not the stream's).
-  - Waiting on the user: the feasibility tests on the Windows PC (README section 3), then Singapore at 2 m, then 1 m.
-    Nothing has run in BeamNG: the swap on the level's own TerrainBlock, roads on ground models vs the hidden block,
-    binary reads from a zipped level, hitch times, memory (design.md section 9).
+  - In game (user, 2026-12-10, the Holland sample): it loads and draws; ~6 GB. Found and fixed (design.md section
+    12): the block composer failed in the game's LuaJIT (the car fell at the block's edge); traffic spawned before the
+    road graph (traffic.lua:476 crash, and the low-speed freezes: gone with traffic deleted); full grass froze ~800 ms
+    a second. Ported from BeamNG.Earth: traffic held until the first graph, the graph clipped to the block, an edge
+    guard, Lua garbage pacing (gcpace, MIT), the engine-Ticking debt, new-shape and Forest caps, roads to 700 m, grass
+    at 0.2. Still open: freezes after frames where the streamer did nothing at 55+ km/h; the hitch line now names the
+    engine phase and any full Lua collection. None of the fixes has run in the game yet.
+  - Waiting on the user: a drive with stream.5 / the patched sample, sending the `mapngStreamer` hitch and `last 10 s`
+    lines, with and without traffic. Fallback if streaming stays choppy: the load-all export of a part of Singapore
+    (README section 5; checked here on Holland Village, 429.8 MB, 0 lint errors).
+  - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes, and smaller building cells (ours average
+    3.4 MB of XML a cell, the largest 38.7 MB; BeamNG.Earth's are 5-13 k triangles a 256 m tile, binary).; mark the
+    DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
+    do (engine-probes.md P1: it re-clips by itself, no object raycasts); the game's "bindless ... cbv array exhausted
+    (8192 slots)" warnings with ~11 k streamed objects (cost unknown: watch the hitch lines' Render phase).
   - Later: rebase is translation-only and off (AI map data, trailers, level-wide objects not moved); decals stay
     level-wide; the ground models' collision copy could go if roads draw right on the hidden block.
 - **Owed:** the full 49 km Export again with the grass fix (in progress in the cloud session); the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and

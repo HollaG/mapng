@@ -3,18 +3,23 @@
 A streamed level is a MapNG level built in pieces whose content BeamNG loads round your car as you drive, instead of
 all at once, so a whole city can be played. How it works and why: [design.md](design.md).
 
-**Status (2026-12-10): a prototype. It has never run in BeamNG.** Everything the export makes was checked here, and
-the streamer's logic was run with the game faked; what the game itself does with it is what these tests find out.
-Expect the first run to show problems: each test below says what to look at and what to send back.
+**Status (2026-12-10, night): a prototype, tried in BeamNG by the user on the sample level.** Found in game and fixed
+since: the block never moved (the car fell through at its edge), traffic spawned before the road graph and crashed
+(`traffic.lua:476`), freezes of 0.2-0.5 s about every second while driving (grass at full count, traffic, and
+causes the streamer now logs). The fixes follow BeamNG.Earth's own (design.md section 12); none of them has run in the
+game yet. If streaming still stutters, the load-all export (section 5) is the fallback.
 
 ## What you need
 
 - From `desktop/release/` in the repo checkout (not in git), built 2026-12-10 from release/streaming:
-  - `MapNG-0.3.11-stream.4-windows-portable.zip`: the MapNG desktop app with the "Streamed level" option.
+  - `MapNG-0.3.11-stream.5-windows-portable.zip`: the MapNG desktop app with the "Streamed level" option (off: the
+    ordinary load-all export, with the release/enhance-map fixes merged).
   - `mapng_stream_sample_holland_1m.zip`: a ready-made streamed level to test the streamer before exporting
     anything: Holland Village / Farrer Road / the PIE, 2.56 x 2.56 km at 1 m/px, made by MapNG's own Generate and
     Export from real OpenStreetMap data (51 k nodes, 45 bridges), satellite ground and the app's default elevation
     (coarse here: Singapore has no lidar in Mapterhorn).
+  - `mapng_loadall_sample_holland_1m.zip`: the same area exported the ordinary way (Streamed level off: everything
+    loaded at once), level `sg_holland_flat_1m`: drive the same roads in both to compare (install one at a time).
   - `mapng_streamer.zip`: the streamer as a mod of its own. You do not need it (every streamed level carries its own
     copy); it is for updating the streamer without exporting the level again.
 - BeamNG.drive as you have it (MapNG is checked against 0.40), nothing else from MapNG in the mods folder for the test (the official test levels are
@@ -58,9 +63,11 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
    `mapngStreamer` in the log (risk 3: "bytes ... expected (a text-mode read?)").
 2. **The block follows you.** Drive straight for 3 km at 80 km/h. `status()` should show `swaps` rising every
    ~10-15 s and `errors` 0. You should never fall through the ground at the block's edge.
-3. **Hitches.** Drive the same 3 km at 50, 100 and 150 km/h with the frame time shown (BeamNG's FPS display,
-   ctrl+shift+F). Note stutters and whether they line up with swaps or rebuilds (`lastSwapMs`, `lastReloadMs`). The
-   budget can be changed live: `mapng_streamer.set('budgetMs', 1)` or `3`.
+3. **Hitches.** Drive the same 3 km at 50, 100 and 150 km/h. The streamer logs every frame over 100 ms
+   (`mapngStreamer` W lines: what it did the frame before, the engine's own phases of that frame, and whether the
+   game ran a full Lua garbage collection) and every 10 s a `last 10 s:` line (frames, the worst, how many over
+   33 / 50 / 100 ms, the engine's worst "Ticking"). `mapng_streamer.hitches()` prints the last 50. Send those lines.
+   The budget can be changed live: `mapng_streamer.set('budgetMs', 1)` or `3`.
 4. **Collision near you.** Drive into a building, onto a bridge, along a kerb; at 150 km/h too (collision is turned
    on 14 s ahead). A wall you drive through is a bug: note where.
 5. **Seams and far distances.** Drive across a chunk edge (every 3.6 km at 2 m/px) on a road and off it: no step, no
@@ -71,12 +78,13 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
 7. **Roads switch** (only if test 1 showed road problems): in the console
    `mapng_streamer.set('roadsOverObjects', false)`, `mapng_streamer.set('groundDecalType', 'None')`,
    `mapng_streamer.reload()`, and look again. Note which looks right.
-8. **Grass** (GroundCover on the hidden ground, as BeamNG.Earth): grass on lawns and verges, none on roads; when the
-   block moves (every ~300-500 m) watch for a blink of the grass or a stutter. `mapng_streamer.set('grassShare', 0.5)`
-   halves it (and `1` back): note whether the stutter changes.
-9. **AI traffic** (optional): start traffic from the radial menu; note whether cars drive the streamed roads, and any
-   stutter every ~10 s (the navgraph rebuild, `status().stats.navMs`). `mapng_streamer.set('navgraph', false)`
-   turns it off.
+8. **Grass** (GroundCover on the hidden ground, as BeamNG.Earth): a fifth of the export's count by default (at full
+   count it froze the game ~800 ms every second while driving). `mapng_streamer.set('grassShare', 0)` removes it,
+   `0.5` or `1` brings more back: note the stutter at each.
+9. **AI traffic**: with traffic chosen at level start, the streamer holds it until its first road graph and then
+   starts it (the log says "traffic held" and "traffic started on the road graph"); cars that reach the edge of the
+   physics ground are put back on the roads round you. Note whether cars drive the streamed roads, any error, and
+   the stutter with traffic against without (`gameplay_traffic.deleteVehicles()` in the console removes them).
 
 To see the hidden physics ground: `mapng_streamer.showBlock(true)` (and `false` to hide it again).
 Radii: `mapng_streamer.setRadius('ground', 2000)`, `('building', 1200)`, `('forest', 600)`.
@@ -94,6 +102,14 @@ Once the small level passes tests 1-6:
    reloads everything round the car (a pause of a second or more); vehicles' recovery points move with them, AI
    traffic and trailers are not handled yet.
 4. 1 m/px: the same area at 1 m (the block is then 1 km wide and moves twice as often).
+
+## 5. The load-all export (no streaming), the fallback
+
+Leave **Streamed level** off: the app makes the ordinary chunked level, every object loaded at once, with the
+other session's fixes (every chunk road joined at the seams; the export's memory staged on disk). Checked here on the
+same Holland Village area: 305 s, 429.8 MB, 0 lint errors (its "off the terrain" warnings are the lint reading the
+small anchor terrain of a ground-as-models level, not a fault). Its memory in the game grows with the area: build
+the part of Singapore your PC holds (the 49 km export took 20 GB while loading) and grow it from there.
 
 ## What to send back
 

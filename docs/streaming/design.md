@@ -262,3 +262,46 @@ Tested in this container (2026-12-10):
 Not tested (needs the game): everything the engine does. Section 9's risks, the look, the frame times, memory,
 collision, AI, the rebase, and the streamer's fake-engine assumptions (that object creation and deletion work as
 BeamNG.Earth's code shows).
+
+## 12. In game (2026-12-10) and what BeamNG.Earth does about hitches
+
+The user's drives on the Holland Village sample (1 m/px, 2.56 km) showed freezes of 0.2-0.5 s as felt (0.8-1.9 s by
+the frame timer) about every second while driving, none while parked. The streamer's own hitch log
+(`mapng_streamer.hitches()`, a `last 10 s:` line in beamng.log) then separated the causes:
+
+| Seen in game | Cause | Fix (BeamNG.Earth's, read in its code) |
+|---|---|---|
+| `streamcore.lua:234` "bad argument #1 to '__add' (invalid C type)" from the first block move; the block never moved; the car fell through the ground at its edge | the game's LuaJIT refuses pointer arithmetic on an `ffi.new` array (BeamNG.Earth: "pointer arithmetic on cdata fails" under the sandbox, ARCHITECTURE.md probes) | arithmetic on a cast pointer only; the block step in its own pcall |
+| 10 traffic cars spawned at level load, "no road network exists"; freezes at low speed gone after `gameplay_traffic.deleteVehicles()` | freeroam spawns traffic before the first road graph; the graph reached past the physics block | traffic held at level start and started after the first graph (navgraph.lua:1072-1116, 1268-1274, core.lua:3733-3738); the graph clipped to the block less 60 m (navgraph.lua:16) and made again at each block move; AI cars near the block's edge respawned (navgraph.lua:45-47, guard 880-990) |
+| `traffic.lua:476` getNextSpawnPoint nil | the traffic's cached node table emptied by map.reset | the node table that was in the map before our first graph kept and refilled (navgraph.lua:672-678, research §2.7.2) |
+| freezes after frames where the streamer did nothing | not yet named; candidates below | the hitch line now names the engine's phases of that frame (Engine.Debug.getLastPerformanceMetrics, frameprofile.lua:52-56) and whether a full Lua garbage collection ran |
+| ~800 ms every second with full grass; mostly clean with `grassShare 0` | GroundCover regenerating its cells round the moving camera (CPU placement) | grass at a fifth of the export's count by default (BeamNG.Earth's shares are 0.05-0.25: groundcover.lua:46-60) |
+
+What BeamNG.Earth found costs the engine's own time, unseen by a Lua budget, and what the streamer now does about each:
+- **The game's full Lua garbage collection** (gcpace.lua:4-17, read from the game's machine code): whenever GE Lua's
+  heap passes 1.33x its size after the last full collection the whole heap is marked and swept in one frame, 100-310
+  ms. Streaming makes garbage fast (decoded cells, road graphs, block bytes). Ported as `mapng/gcpace.lua` (MIT,
+  attributed): the incremental collector stepped before the trigger, a collection provoked while paused.
+- **Deferred engine work for new objects** (governor.lua:56-62, 426-436): new shapes, materials and textures cost
+  the next frame's "Ticking" 50-250 ms. Ported: the Ticking after a frame of ours beyond 2 ms is a debt (50 ms at
+  most) paid from the next frames' budgets before new work; new shapes one a frame (trees.lua:1305-1316); Forest
+  items 250 a frame, removed over several frames (trees.lua:128-132).
+- **First loads of forest shapes** (trees.lua:1772-1790): a type's first item costs the engine's tick 10-200 ms;
+  every forest item type of the level is now loaded under the loading screen, one item each 1.5 km under the spawn
+  (39 types in the Holland sample).
+- **Shadow map redraws**: a static object added redraws the sun's cached shadow map (~6 ms), and many a second made a
+  "pulse" (farfield.lua:455-459): TSStatics are made `dynamic` (already so).
+- **DecalRoads** re-clip on every terrain change, ~37 us each (engine-limits-and-worldgen.md §0); BeamNG.Earth makes
+  them within 640 m (roads.lua, lod-research.md §2). Ours fade out by 400 m but were made to 1.5 km (~8,600): capped
+  at 700 m (`radiusCaps`), 7,900 objects at most at once instead of 12,600 in the fake drive over the sample.
+- **`.dae` parsing**: a runtime `.dae` is parsed on the main thread, 415 ms for 131 k triangles (ARCHITECTURE.md
+  probes); BeamNG.Earth writes binary `.cdae` and keeps meshes to 5-13 k triangles per 256 m building tile. Ours are
+  `.dae` XML: buildings 3.4 MB on average per cell, the largest 38.7 MB; ground tiles 2.5 MB. The game converts each
+  to a `.cdae` cache on first use ("Importing COLLADA"), so a first visit pays. Not changed yet: writing `.cdae` or
+  smaller building cells is export work (backlog).
+- **BeamNG.Earth is not hitch-free either**: its own validation notes a 993 ms worst frame the Lua timings did not
+  explain (STABILITY_VALIDATION.md:60-61) and "Lua / Ticking hitches at 100 mph" (ROADMAP.md:112); traffic is off by
+  default there (settings / navgraph.lua:1075).
+
+The load-all (non-streamed) chunked export stays as it was and is the fallback: with the merge of release/enhance-map
+(every chunk road staged for the seam join) it exported the same Holland Village area in 305 s, 429.8 MB, 0 lint errors.

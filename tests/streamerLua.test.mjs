@@ -20,9 +20,52 @@ function luaRun(code) {
 }
 
 test('every streamer Lua file compiles', { skip }, () => {
-  for (const f of ['lua/ge/extensions/mapng/streamcore.lua', 'lua/ge/extensions/mapng/streamer.lua', 'scripts/mapng_streamer/modScript.lua']) {
+  for (const f of ['lua/ge/extensions/mapng/streamcore.lua', 'lua/ge/extensions/mapng/streamer.lua', 'lua/ge/extensions/mapng/gcpace.lua', 'scripts/mapng_streamer/modScript.lua']) {
     execFileSync('luajit', ['-bl', path.join(REPO, 'beamng/mapng_streamer', f)], { stdio: 'ignore' });
   }
+});
+
+// A name the file defines as a local function, read as a global somewhere (called above its definition): LuaJIT
+// compiles that, and it fails only when it runs (in game and the fake drive 2026-12-10: rebuildGrass, releaseTraffic).
+test('no streamer function is called as a global above its local definition', { skip }, () => {
+  for (const f of ['lua/ge/extensions/mapng/streamcore.lua', 'lua/ge/extensions/mapng/streamer.lua', 'lua/ge/extensions/mapng/gcpace.lua']) {
+    const file = path.join(REPO, 'beamng/mapng_streamer', f);
+    const src = fs.readFileSync(file, 'utf8');
+    const locals = new Set([...src.matchAll(/^\s*local function ([A-Za-z_][\w]*)/gm)].map((m) => m[1]));
+    const listing = execFileSync('luajit', ['-bl', file], { encoding: 'utf8' });
+    const globals = new Set([...listing.matchAll(/GGET .*; "([A-Za-z_][\w]*)"/g)].map((m) => m[1]));
+    const bad = [...locals].filter((n) => globals.has(n));
+    assert.deepEqual(bad, [], `${f}: read as globals but defined as local functions: ${bad.join(', ')}`);
+  }
+});
+
+// gcpace.lua (BeamNG.Earth's pacing): a fake heap and collector. The engine's full collection is seen from the
+// heap's fall; garbage past PACE_START of the room under the trigger is stepped away while driving; while paused with
+// the heap far up the room a collection is provoked (a ballast), never while driving.
+test('the Lua garbage pacing steps the collector before the engine\'s full collection', { skip }, () => {
+  const out = luaRun(`
+    local g = require('mapng/gcpace')
+    local heap, steps, t = 100000, 0, 0
+    g.setClock(function() t = t + 0.0001; return t end)
+    g.setCollector(function(what, n)
+      if what == 'count' then return heap end
+      if what == 'step' then steps = steps + 1; heap = heap - 64; return false end
+    end)
+    g.update(0, false)                       -- base 100 MB, trigger 133 MB
+    heap = 60000; local _, from, to = g.update(0.1, false)
+    local sawFull = from == 100000 and to == 60000
+    local live = 60000
+    for i = 1, 30 do heap = heap + 100; g.update(0.2 + i, false) end
+    local stepsLow = steps                   -- garbage well under half the room: no stepping
+    heap = live + 0.8 * (g.trigger() - live) -- 80 % of the room: stepping
+    g.update(40, false)
+    local stepped = steps > stepsLow
+    local provokedDriving = g.status().provoked
+    heap = live + 0.9 * (g.trigger() - live)
+    g.update(50, true)                        -- paused: provoked
+    print(string.format('%s %s %d %s %d', tostring(sawFull), tostring(stepsLow == 0), provokedDriving, tostring(stepped), g.status().provoked))
+  `).trim();
+  assert.equal(out, 'true true 0 true 1');
 });
 
 test('the Lua block corner and composition match the package writer\'s', { skip }, () => {
@@ -106,7 +149,8 @@ test('a drive across a package with the engine faked: things come and go with th
       driven += Math.hypot(trace[i].x - trace[i - 1].x, trace[i].y - trace[i - 1].y);
       if (trace[i].nav > trace[i - 1].nav) { if (lastAt !== null && driven - lastAt < 5000) gaps.push(driven - lastAt); lastAt = driven; }
     }
-    assert.ok(gaps.length >= 3 && gaps.every((g) => g >= 350), `graph rebuild spacing (m): ${gaps.map(Math.round).join(', ')}`);
+    // (made again at each block move, the graph being clipped to the block: never twice within 200 m of driving)
+    assert.ok(gaps.length >= 3 && gaps.every((g) => g >= 200), `graph rebuild spacing (m): ${gaps.map(Math.round).join(', ')}`);
     const most = Math.max(...trace.map((t) => t.items));
     assert.ok(most < 2500, `forest items at once: ${most}`);
     // a teleport, then rebases every 700 m: all made again in the new frame, nothing left behind
@@ -126,7 +170,8 @@ test('a drive across a package with the engine faked: things come and go with th
     assert.ok(out.swaps >= 3, `block swaps: ${out.swaps}`);
     assert.equal(out.created, out.deleted);
     assert.ok(out.maxLive < 400 * 2, `at most this many objects at once: ${out.maxLive}`);
-    assert.ok(out.items > 0 && out.items === out.itemsRemoved);
+    // (every item made is removed again, but the warm-up's: one a forest type, kept for the session)
+    assert.ok(out.warmed >= 1 && out.items > out.warmed && out.items - out.warmed === out.itemsRemoved, `items ${out.items}, removed ${out.itemsRemoved}, warmed ${out.warmed}`);
     assert.ok(out.minInsideBlockM > 300, `the car stayed well inside the block: ${out.minInsideBlockM}`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

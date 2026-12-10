@@ -4,6 +4,7 @@
 // loaded in place of Overpass (as the app's "OSM file" option: services/osmFile.js).
 //
 //   node --max-old-space-size=12000 scripts/streaming/realChunked.mjs <file.osm> <lat> <lng> <px> <mpp> <out dir> <level>
+//   (STREAM=0 makes the ordinary, non-streamed chunked level: everything loaded at once)
 //
 // Elevation: the app's default sources; Mapterhorn's tiles straight from tiles.mapterhorn.com (the app's
 // /api/mapterhorn is a cache of the same tiles). Every other request is logged.
@@ -48,7 +49,7 @@ const scratch = createChunkScratch(scratchDir);
 const fd = fs.openSync(path.join(outDir, `${level}.zip`), 'w');
 let bytes = 0;
 const res = await exportBeamNGLevel(td, center, {
-  levelName: level, streamPackage: true, chunkScratch: scratch, roadType: 'decal', includeBackdrop: false,
+  levelName: level, streamPackage: process.env.STREAM !== '0', chunkScratch: scratch, roadType: 'decal', includeBackdrop: false,
   zipSink: { write: (b) => { fs.writeSync(fd, b); bytes += b.length; } },
   onProgress: (p) => { if (p?.step && /Chunk \d+ of \d+: exporting|Merging/.test(p.step) && p.step !== lastStatus) { lastStatus = p.step; say(p.step); } },
 });

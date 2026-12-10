@@ -49,6 +49,18 @@ function M.blockPosition(fr, gx0, gy0)
   return M.xOf(fr, gx0), M.yOf(fr, gy0 + fr.blockPx - 1), fr.zBase
 end
 
+-- A grass clump's item type (streamPackage.js isGrassItem: /^mapng_grass_/): no warm-up for it (a streamed level's
+-- grass is GroundCover).
+function M.isGrassType(name) return type(name) == 'string' and name:match('^mapng_grass_') ~= nil end
+
+-- The block's collidable square in level metres, shrunk by `margin` m: x0, y0, x1, y1 (the road graph is clipped to
+-- it, as BeamNG.Earth clips its graph to the block less EDGE_M = 60 m: navgraph.lua:16; research §2.7: traffic placed
+-- past the ground falls for ever).
+function M.blockBox(fr, gx0, gy0, margin)
+  local n, m = fr.blockPx, margin or 0
+  return M.xOf(fr, gx0) + m, M.yOf(fr, gy0 + n - 1) + m, M.xOf(fr, gx0 + n - 1) - m, M.yOf(fr, gy0) - m
+end
+
 -- The block's centre in level metres.
 function M.blockCentre(fr, gx0, gy0)
   local n = fr.blockPx
@@ -347,7 +359,9 @@ M.navKeys = navKeys
 -- A job: :run(yield) builds the graph (yield() called every few hundred items: a coroutine's yield, or nothing);
 -- its result: { nodes = { [name] = { pos, radius, links = { [other] = edge } } }, nodeCount, edgeCount, snapped }.
 -- recs: an iterator of stream records; vec(x, y, z): the engine's vec3 (a plain table in tests).
-function M.newNavJob(recs, cx, cy, windowM, leftHand, snapM, vec)
+-- clip (optional): { x0, y0, x1, y1 }, the box the graph's points must lie in (the physics block less a margin): a
+-- road leaving it is cut at its last point inside.
+function M.newNavJob(recs, cx, cy, windowM, leftHand, snapM, vec, clip)
   local job = { cx = cx, cy = cy }
   function job:run(yield)
     local nodes, pos = {}, {}
@@ -373,6 +387,8 @@ function M.newNavJob(recs, cx, cy, windowM, leftHand, snapM, vec)
     end
     local ends = {}
     local x0, y0, x1, y1 = cx - windowM, cy - windowM, cx + windowM, cy + windowM
+    if clip then x0, y0, x1, y1 = math.max(x0, clip[1]), math.max(y0, clip[2]), math.min(x1, clip[3]), math.min(y1, clip[4]) end
+    local function inClip(n) return not clip or (n[1] >= x0 and n[1] <= x1 and n[2] >= y0 and n[2] <= y1) end
     -- the nav roads in the window, and how many roads pass each point (a point of two or more is a junction: kept)
     local roads, seen = {}, {}
     for rec in recs do
@@ -438,7 +454,10 @@ function M.newNavJob(recs, cx, cy, windowM, leftHand, snapM, vec)
         for i, n in ipairs(ns) do
           if i % 4 == 0 then step() end
           local k = ks[i]
-          local keep = i == 1 or i == last or (seen[k] or 0) > 1
+          local inside = inClip(n)
+          -- (past the clip: the road ends at its last point inside, and starts again at its next one)
+          if not inside then prevK, prevP, prevR = nil, nil, nil end
+          local keep = inside and (i == 1 or i == last or (seen[k] or 0) > 1 or not prevK or not inClip(ns[i + 1] or n))
           if not keep and prevP then
             local dx, dy = n[1] - prevP[1], n[2] - prevP[2]
             if dx * dx + dy * dy >= KEEP_EVERY_M * KEEP_EVERY_M then keep = true
