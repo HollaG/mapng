@@ -228,11 +228,15 @@ function M.newComposer(fr, gx0, gy0, cellAt)
   for _, nm in ipairs(names) do namesLen = namesLen + (#nm < 255 and 1 or 3) + #nm end
   local total = 5 + 3 * n * n + 4 + namesLen
   local job = { n = n, gx0 = gx0, gy0 = gy0, total = total, next = 0, cells = cells * cells, done = false }
-  local buf, hq, ly
+  local buf, base, hq, ly
   if ffi then
+    -- (arithmetic on a pointer only: the game's LuaJIT refused `buf + 5` on the array itself, "bad argument #1 to
+    -- '__add' (invalid C type)", in game 2026-12-10, so the block never moved and the car fell off its edge; buf is
+    -- kept referenced by the job so the pointer stays valid)
     buf = ffi.new('uint8_t[?]', total)
-    hq = ffi.cast('uint16_t *', buf + 5)
-    ly = buf + 5 + 2 * n * n
+    base = ffi.cast('uint8_t *', buf)
+    hq = ffi.cast('uint16_t *', base + 5)
+    ly = base + 5 + 2 * n * n
     ffi.fill(ly, n * n, M.HOLE)
   else
     hq, ly = {}, {}
@@ -271,16 +275,18 @@ function M.newComposer(fr, gx0, gy0, cellAt)
   end
   function job:bytes()
     if ffi then
-      buf[0] = 9
-      ffi.cast('uint32_t *', buf + 1)[0] = n          -- (unaligned: fine on x86-64, the game's platform)
+      base[0] = 9
+      ffi.cast('uint32_t *', base + 1)[0] = n          -- (unaligned: fine on x86-64, the game's platform)
       local o = 5 + 3 * n * n
-      ffi.cast('uint32_t *', buf + o)[0] = #names
+      ffi.cast('uint32_t *', base + o)[0] = #names
       o = o + 4
       for _, nm in ipairs(names) do
-        if #nm < 255 then buf[o] = #nm; o = o + 1 else buf[o] = 255; buf[o + 1] = #nm % 256; buf[o + 2] = floor(#nm / 256); o = o + 3 end
-        ffi.copy(buf + o, nm, #nm); o = o + #nm
+        if #nm < 255 then base[o] = #nm; o = o + 1 else base[o] = 255; base[o + 1] = #nm % 256; base[o + 2] = floor(#nm / 256); o = o + 3 end
+        ffi.copy(base + o, nm, #nm); o = o + #nm
       end
-      return ffi.string(buf, total)
+      local out = ffi.string(base, total)
+      job.buf = buf                                    -- (alive until here)
+      return out
     end
     local parts = { string.char(9, n % 256, floor(n / 256) % 256, floor(n / 65536) % 256, 0) }
     local row = {}

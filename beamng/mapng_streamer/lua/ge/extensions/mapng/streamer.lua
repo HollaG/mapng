@@ -70,7 +70,7 @@ M.cfg = {
   -- The grass: the level's GroundCover objects, which grow on the hidden TerrainBlock by its layer map (BeamNG.Earth
   -- groundcover.lua:1-4). grassShare scales their element counts (1: as exported; the frame of every block move
   -- regenerates them and grows with the count: +15-30 ms in BeamNG.Earth's measurements, groundcover.lua:53-55).
-  grassShare = 1.0,        -- rows of a height cell composed between budget checks (LuaJIT: ~0.04 ms; no JIT: ~2 ms)
+  grassShare = 0.2,        -- rows of a height cell composed between budget checks (LuaJIT: ~0.04 ms; no JIT: ~2 ms)
   tempDir = '/temp/mapng_stream/',
   -- The engine pays for some of our work in its own tick, after the Lua (unseen by the budget above): a shape's first
   -- load (BeamNG.Earth trees.lua:1305-1313: 75-255 ms a frame of new shapes, so NEW_SHAPES_PER_FRAME = 2) and every
@@ -462,6 +462,7 @@ local function loadManifest(levelName)
   return man, path
 end
 
+local rebuildGrass     -- (defined with the grass below; start calls it)
 local function start(levelName)
   local man = loadManifest(levelName)
   if not man then S = nil; return end
@@ -825,7 +826,7 @@ end
 local GC_SKIP = { name = true, class = true, persistentId = true, __parent = true, Types = true, internalName = true, canSave = true }
 -- Every GroundCover the manifest lists deleted and made again from its definition, its element count times
 -- grassShare (a rebase moved the world under the grass; or a new share). Returns how many were made.
-local function rebuildGrass()
+function rebuildGrass()
   local defs = S.man.groundCover or {}
   local made = 0
   for _, def in ipairs(defs) do
@@ -969,7 +970,9 @@ function M.onUpdate(dtReal)
   local ok, err = pcall(function()
     local x, y, z, vx, vy, speed = focus()
     if speed < 1 then S.still = S.still + (dtReal or 0) else S.still = 0 end
-    -- the block: urgent moves at once, the rest a cell a step within the budget
+    -- the block: urgent moves at once, the rest a cell a step within the budget (its own pcall: a failure here must
+    -- not stop the objects, in game 2026-12-10 an error in the composer stopped every frame's streaming)
+    local okB, errB = pcall(function()
     if S.block then
       local w = S.fr.blockPx * S.fr.mpp
       local gx0, gy0, move, urgent = core.wantBlock(S.fr, S.block.gx0, S.block.gy0, x, y, vx, vy, M.cfg.blockLeadS, M.cfg.blockRecentreM or 0.2 * w, M.cfg.blockEdgeM or 0.15 * w)
@@ -981,6 +984,12 @@ function M.onUpdate(dtReal)
     else
       local gx0, gy0 = core.blockCornerFor(S.fr, x, y)
       composeNow(gx0, gy0)
+    end
+    end)
+    if not okB then
+      S.job = nil
+      S.stats.blockErrors = (S.stats.blockErrors or 0) + 1
+      if S.stats.blockErrors % 100 == 1 then log_('E', 'block: ' .. tostring(errB)) end
     end
     if M.cfg.rebaseM > 0 and math.max(math.abs(x - S.ox), math.abs(y - S.oy)) > M.cfg.rebaseM then rebase(x, y) end
     local t = now()
