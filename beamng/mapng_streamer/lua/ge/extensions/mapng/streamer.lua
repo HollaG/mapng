@@ -72,10 +72,48 @@ M.cfg = {
   -- regenerates them and grows with the count: +15-30 ms in BeamNG.Earth's measurements, groundcover.lua:53-55).
   grassShare = 1.0,        -- rows of a height cell composed between budget checks (LuaJIT: ~0.04 ms; no JIT: ~2 ms)
   tempDir = '/temp/mapng_stream/',
+  -- The engine pays for some of our work in its own tick, after the Lua (unseen by the budget above): a shape's first
+  -- load (BeamNG.Earth trees.lua:1305-1313: 75-255 ms a frame of new shapes, so NEW_SHAPES_PER_FRAME = 2) and every
+  -- Forest item made or removed (trees.lua:128-132: ~0.5 us for each item in the level of every shape touched).
+  newShapesPerFrame = 1,   -- TSStatic shapes (DAE) never shown before this session, a frame (3 while filling)
+  forestItemsPerFrame = 250, -- Forest items made or removed a frame (trees.lua PER_FRAME)
+  forestNewTypesPerFrame = 2,
+  -- The hitch log: a frame longer than hitchMs is logged ('W', mapngStreamer) with what the streamer did the frame
+  -- before it (the engine's tick that ran long followed that Lua), or 'nothing' (then the hitch is not ours).
+  hitchMs = 150,
 }
 M.radii = {}
 
 local S = nil   -- the level's state (nil: not a streamed level)
+
+local function newFrameWork()
+  return { made = {}, newShapes = {}, deleted = 0, cellsRead = 0, forestMade = 0, forestRemoved = 0, forestTypes = {},
+    newTypes = 0, swapMs = nil, urgent = false, reloadMs = nil, navMs = nil, grass = false, luaMs = 0 }
+end
+
+-- A frame's work record as one line (the hitch log).
+local function frameWorkText(fw)
+  local parts = {}
+  local mk = {}
+  for cls, n in pairs(fw.made) do mk[#mk + 1] = cls .. ' ' .. n end
+  table.sort(mk)
+  if #mk > 0 then parts[#parts + 1] = 'made ' .. table.concat(mk, ', ') end
+  if #fw.newShapes > 0 then parts[#parts + 1] = 'new shapes ' .. table.concat(fw.newShapes, ' ') end
+  if fw.deleted > 0 then parts[#parts + 1] = 'deleted ' .. fw.deleted end
+  if fw.cellsRead > 0 then parts[#parts + 1] = 'cells read ' .. fw.cellsRead end
+  if fw.forestMade > 0 or fw.forestRemoved > 0 then
+    local ts = {}
+    for t in pairs(fw.forestTypes) do ts[#ts + 1] = t end
+    table.sort(ts)
+    parts[#parts + 1] = string.format('forest +%d -%d items (%d new types; %s)', fw.forestMade, fw.forestRemoved, fw.newTypes, table.concat(ts, ' '))
+  end
+  if fw.swapMs then parts[#parts + 1] = string.format('block swap%s %.1f ms', fw.urgent and ' (urgent)' or '', fw.swapMs) end
+  if fw.reloadMs then parts[#parts + 1] = string.format('collision reload %.1f ms', fw.reloadMs) end
+  if fw.navMs then parts[#parts + 1] = string.format('road graph map.reset %.1f ms', fw.navMs) end
+  if fw.grass then parts[#parts + 1] = 'grass rebuilt' end
+  if #parts == 0 then return string.format('nothing (Lua %.1f ms)', fw.luaMs) end
+  return table.concat(parts, '; ') .. string.format(' (Lua %.1f ms)', fw.luaMs)
+end
 
 local function now() return os.clock() end      -- (in the game os.clock reads wall time: stopwatch.lua:4)
 local function newClock()
@@ -190,6 +228,7 @@ local function swapBlock(job)
   end
   S.stats.lastSwapMs = clock()
   S.stats.lastWriteMs = tWrite
+  S.fw.swapMs = S.stats.lastSwapMs
   -- cells far from the new block are let go
   local px = S.fr.cellPx; local n = S.fr.blockPx
   for key, c in pairs(S.cells) do
@@ -299,6 +338,7 @@ local function maybeReload()
   be:reloadCollision()
   S.stats.reloads = S.stats.reloads + 1
   S.stats.lastReloadMs = clock()
+  S.fw.reloadMs = S.stats.lastReloadMs
   r.pending, r.urgent, r.changed, r.last = false, false, false, t
 end
 
@@ -341,15 +381,23 @@ end
 
 local itemMat, itemVec, itemPos
 -- Make up to `budget` items of cell `fc`; returns whether it is done.
-local function forestFill(fc, deadline, clock)
+local function forestFill(fc, deadline, clock, cap)
   if not fc.forest then fc.forest = forestFromPool(); fc.made = {} end
   local fd = fc.forest:getData()
   if not itemMat then itemMat, itemVec, itemPos = MatrixF(true), vec3(0, 0, 0), vec3(0, 0, 0) end
   local items = fc.items
   local i = fc.next or 1
-  while i <= #items do
+  local n = 0
+  while i <= #items and n < cap do
     local it = items[i]
+    -- a type never shown this session loads its shape in the engine's tick: a few a frame (trees.lua:1305-1316)
+    if not S.typesSeen[it.type] then
+      if S.fw.newTypes >= M.cfg.forestNewTypesPerFrame then break end
+      S.typesSeen[it.type] = true; S.fw.newTypes = S.fw.newTypes + 1
+    end
     local d = itemType(it.type, fc.solid)
+    n = n + 1
+    S.fw.forestTypes[it.type] = true
     if d then
       local r = it.rotationMatrix
       if r and #r == 9 then
@@ -360,7 +408,8 @@ local function forestFill(fc, deadline, clock)
       end
       itemPos:set(it.pos[1] - S.ox, it.pos[2] - S.oy, it.pos[3]); itemMat:setPosition(itemPos)
       local ok, made = pcall(function() return fd:createNewItem(d, itemMat, it.scale or 1) end)
-      if ok and made then fc.made[#fc.made + 1] = made; S.stats.items = S.stats.items + 1 else S.errors = S.errors + 1 end
+      if ok and made then fc.made[#fc.made + 1] = made; S.stats.items = S.stats.items + 1; S.fw.forestMade = S.fw.forestMade + 1
+      else S.errors = S.errors + 1 end
     end
     i = i + 1
     if i % 32 == 0 and clock() > deadline then break end
@@ -370,15 +419,30 @@ local function forestFill(fc, deadline, clock)
   return false
 end
 
-local function forestClear(fc)
+-- Remove up to `cap` of a dropped cell's items; returns how many (its Forest goes back to the pool once empty).
+local function forestClear(fc, cap)
+  local n = 0
   if fc.forest and fc.made then
     local fd = fc.forest:getData()
-    for _, it in ipairs(fc.made) do pcall(function() fd:removeItem(it) end) end
-    S.stats.items = S.stats.items - #fc.made
+    while #fc.made > 0 and n < cap do
+      local it = table.remove(fc.made)
+      pcall(function() fd:removeItem(it) end)
+      n = n + 1
+    end
+    S.stats.items = S.stats.items - n
+    S.fw.forestRemoved = S.fw.forestRemoved + n
+    if #fc.made > 0 then return n, false end
     S.forestPool[#S.forestPool + 1] = fc.forest:getID()
     if fc.solid then wantReload(false, true) end
   end
   fc.forest, fc.made, fc.next, fc.filled = nil, nil, nil, false
+  return n, true
+end
+
+-- A cell let go: its items removed over the next frames (forestItemsPerFrame), not all in one.
+local function forestDrop(fc)
+  if fc.forest and fc.made and #fc.made > 0 then S.forestDropping[#S.forestDropping + 1] = fc
+  else forestClear(fc, 0) end
 end
 
 -- ── the level's state ───────────────────────────────────────────────────────
@@ -412,7 +476,8 @@ local function start(levelName)
     reload = { pending = false, last = -1e9 },
     lastCheck = -1e9, still = 0, started = now(), errors = 0, maxExt = 0,
     roadsChanged = false, lastNav = -1e9,
-    stats = { swaps = 0, reloads = 0, objects = 0, items = 0, made = 0, deleted = 0, missingTypes = 0, lastSwapMs = 0, lastReloadMs = 0 },
+    fw = newFrameWork(), hitches = {}, shapesSeen = {}, typesSeen = {}, forestDropping = {},
+    stats = { hitches = 0, hitchMaxMs = 0, framesTimed = 0, swaps = 0, reloads = 0, objects = 0, items = 0, made = 0, deleted = 0, missingTypes = 0, lastSwapMs = 0, lastReloadMs = 0 },
   }
   for _, key in ipairs(man.ground.cells or {}) do S.groundCells[key] = true end
   for _, c in pairs(man.objects.cells or {}) do if (c.ext or 0) > S.maxExt then S.maxExt = c.ext end end
@@ -539,7 +604,11 @@ local function plan(x, y, speed)
     if not wanted[id] then fc.drop = true
     else
       local solid = fc.layer.solidNear[fc.key] ~= nil
-      if fc.filled and solid ~= fc.solid then forestClear(fc); fc.solid = solid end
+      -- collision on / off: the cell made again with the other item types, the old items removed over the next frames
+      if fc.filled and solid ~= fc.solid then
+        forestDrop(fc)
+        S.forestCells[id] = { key = fc.key, file = fc.file, solid = solid, layer = fc.layer, cx = fc.cx, cy = fc.cy, items = fc.items }
+      end
     end
   end
 end
@@ -555,6 +624,7 @@ local function work(budgetMs, x, y, speed)
     e.deleting = false
     if e.id then
       despawn(e.id); e.id = nil; e.queued = false; S.stats.deleted = S.stats.deleted + 1; S.stats.objects = S.stats.objects - 1
+      S.fw.deleted = S.fw.deleted + 1
       if e.rec.class == 'DecalRoad' then S.roadsChanged = true end
       if e.solid then wantReload(core.objDist(e.rec, x, y) < 200, true) end
       e.solid = false
@@ -586,6 +656,7 @@ local function work(budgetMs, x, y, speed)
     local list = {}
     for i, rec in ipairs(recs) do list[i] = { rec = rec } end
     S.cellRecs[key] = { recs = list }
+    S.fw.cellsRead = S.fw.cellsRead + 1
     S.lastCheck = -1e9          -- plan again now that they are known
     break
   end
@@ -602,39 +673,58 @@ local function work(budgetMs, x, y, speed)
     end
     e.solidWant = nil
   end
-  -- creates, nearest first
-  local i = 1
+  -- creates, nearest first; a TSStatic whose shape was never shown this session waits for a frame with room for a
+  -- new shape (its load is paid in the engine's tick: trees.lua:1305-1313)
+  local newCap = S.filling and 3 * M.cfg.newShapesPerFrame or M.cfg.newShapesPerFrame
+  local i, kept = 1, {}
   while i <= #S.createQ and clock() < deadline do
     local e = S.createQ[i]; i = i + 1
     if e.queued and not e.id and not e.dropped then
-      local r = radius(e.rec.__k)
-      local solid = false
-      if COLLIDERS[e.rec.class] and r.collide then
-        solid = core.objDist(e.rec, x, y) <= core.collideRadius(r.collide, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
-      end
-      local ok, id = pcall(spawn, e.rec, solid)
-      if ok and id then
-        e.id = id; e.solid = solid and collisionFor(e.rec, true) ~= 'None'
-        S.stats.made = S.stats.made + 1; S.stats.objects = S.stats.objects + 1
-        if e.rec.class == 'DecalRoad' then S.roadsChanged = true end
-        if e.solid then wantReload(core.objDist(e.rec, x, y) < speed * M.cfg.urgentS + 100) end
+      local shape = e.rec.class == 'TSStatic' and e.rec.shapeName or nil
+      local isNew = shape and not S.shapesSeen[shape]
+      if isNew and #S.fw.newShapes >= newCap then
+        kept[#kept + 1] = e
       else
-        S.errors = S.errors + 1
-        if not ok then log_('E', 'spawn ' .. tostring(e.rec.class) .. ' ' .. tostring(e.rec.name) .. ': ' .. tostring(id)) end
+        local r = radius(e.rec.__k)
+        local solid = false
+        if COLLIDERS[e.rec.class] and r.collide then
+          solid = core.objDist(e.rec, x, y) <= core.collideRadius(r.collide, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
+        end
+        local ok, id = pcall(spawn, e.rec, solid)
+        if ok and id then
+          e.id = id; e.solid = solid and collisionFor(e.rec, true) ~= 'None'
+          S.stats.made = S.stats.made + 1; S.stats.objects = S.stats.objects + 1
+          local tag = e.rec.class == 'TSStatic' and (e.rec.__k or 'static') or e.rec.class
+          S.fw.made[tag] = (S.fw.made[tag] or 0) + 1
+          if isNew then
+            S.shapesSeen[shape] = true
+            S.fw.newShapes[#S.fw.newShapes + 1] = tostring(shape):match('([^/]+)$') or tostring(shape)
+          end
+          if e.rec.class == 'DecalRoad' then S.roadsChanged = true end
+          if e.solid then wantReload(core.objDist(e.rec, x, y) < speed * M.cfg.urgentS + 100) end
+        else
+          S.errors = S.errors + 1
+          if not ok then log_('E', 'spawn ' .. tostring(e.rec.class) .. ' ' .. tostring(e.rec.name) .. ': ' .. tostring(id)) end
+        end
+        e.queued = false
       end
-      e.queued = false
     end
   end
   if i > 1 then
-    local rest = {}
-    for k = i, #S.createQ do rest[#rest + 1] = S.createQ[k] end
-    S.createQ = rest
+    for k = i, #S.createQ do kept[#kept + 1] = S.createQ[k] end
+    S.createQ = kept
   end
   -- forest: drop, then fill the nearest unfilled
   for key, fc in pairs(S.forestCells) do
-    if fc.drop then forestClear(fc); S.forestCells[key] = nil end
+    if fc.drop then forestDrop(fc); S.forestCells[key] = nil end
   end
-  if clock() < deadline then
+  local itemRoom = M.cfg.forestItemsPerFrame
+  while #S.forestDropping > 0 and itemRoom > 0 do
+    local n, done = forestClear(S.forestDropping[1], itemRoom)
+    itemRoom = itemRoom - n
+    if done then table.remove(S.forestDropping, 1) end
+  end
+  if clock() < deadline and itemRoom > 0 then
     -- the nearest unfilled cell; its file read when it is its turn (one read a frame at most)
     local best, bestD = nil, math.huge
     for _, fc in pairs(S.forestCells) do
@@ -648,7 +738,7 @@ local function work(budgetMs, x, y, speed)
         local items, bad = core.decodeLines(readFile(best.file), decodeJson)
         best.items = items; S.errors = S.errors + bad
       else
-        forestFill(best, deadline, clock)
+        forestFill(best, deadline, clock, itemRoom)
       end
     end
   end
@@ -698,6 +788,7 @@ local function applyNav(res)
   local mr = rawget(_G, 'ui_apps_minimap_roads')
   if mr and mr.reset then pcall(mr.reset) end
   S.stats.navMs = clock()
+  S.fw.navMs = S.stats.navMs
   S.stats.navApplies = (S.stats.navApplies or 0) + 1
   S.stats.navNodes, S.stats.navEdges, S.stats.navSnapped = res.nodeCount, res.edgeCount, res.snapped
 end
@@ -758,6 +849,7 @@ local function rebuildGrass()
     end
   end
   if made > 0 and rawget(_G, 'flushGroundCoverGrids') then pcall(flushGroundCoverGrids) end
+  if S.fw then S.fw.grass = true end
   S.stats.grassRebuilds = (S.stats.grassRebuilds or 0) + 1
   return made
 end
@@ -774,8 +866,9 @@ local function rebase(x, y)
   for _, c2 in pairs(S.cellRecs) do for _, e in ipairs(c2.recs) do if e.id then despawn(e.id); e.id = nil; e.solid = false end; e.queued = false; e.deleting = false; e.solidQueued = false end end
   S.createQ, S.deleteQ, S.solidQ = {}, {}, {}
   S.stats.objects = 0
-  for _, fc in pairs(S.forestCells) do forestClear(fc) end
-  S.forestCells = {}
+  for _, fc in pairs(S.forestCells) do forestClear(fc, math.huge) end
+  for _, fc in ipairs(S.forestDropping) do forestClear(fc, math.huge) end
+  S.forestCells, S.forestDropping = {}, {}
   for _, veh in ipairs(getAllVehicles and getAllVehicles() or {}) do
     local p = veh:getPosition()
     veh:setClusterPosRelRot(-1, p.x - dx, p.y - dy, p.z, 0, 0, 0, 1)
@@ -816,8 +909,29 @@ function M.onExtensionLoaded()
   if name then start(name) end
 end
 
+-- The hitch log: dtReal is the frame that just ended, whose engine tick followed the last onUpdate's Lua; a long one
+-- is logged with that Lua's work (the frame record), kept in S.hitches (the last 50) and counted in the stats.
+local function noteFrame(dtReal)
+  local prev = S.fw
+  S.fw = newFrameWork()
+  local ms = (dtReal or 0) * 1000
+  S.stats.framesTimed = S.stats.framesTimed + 1
+  if ms < M.cfg.hitchMs or now() - S.started < 5 then return end
+  S.stats.hitches = S.stats.hitches + 1
+  if ms > S.stats.hitchMaxMs then S.stats.hitchMaxMs = ms end
+  local veh = getPlayerVehicle and getPlayerVehicle(0)
+  local v = veh and veh.getVelocity and veh:getVelocity()
+  local kmh = v and math.sqrt(v.x * v.x + v.y * v.y) * 3.6 or 0
+  local text = string.format('hitch %.0f ms at %.0f km/h after: %s', ms, kmh, frameWorkText(prev))
+  S.hitches[#S.hitches + 1] = text
+  if #S.hitches > 50 then table.remove(S.hitches, 1) end
+  log_('W', text)
+end
+
 function M.onUpdate(dtReal)
   if not S then return end
+  pcall(noteFrame, dtReal)
+  local luaClock = newClock()
   local ok, err = pcall(function()
     local x, y, z, vx, vy, speed = focus()
     if speed < 1 then S.still = S.still + (dtReal or 0) else S.still = 0 end
@@ -826,7 +940,7 @@ function M.onUpdate(dtReal)
       local w = S.fr.blockPx * S.fr.mpp
       local gx0, gy0, move, urgent = core.wantBlock(S.fr, S.block.gx0, S.block.gy0, x, y, vx, vy, M.cfg.blockLeadS, M.cfg.blockRecentreM or 0.2 * w, M.cfg.blockEdgeM or 0.15 * w)
       if urgent and (not S.job or S.job.gx0 ~= gx0 or S.job.gy0 ~= gy0) then
-        S.job = nil; composeNow(gx0, gy0); S.stats.urgentSwaps = (S.stats.urgentSwaps or 0) + 1
+        S.job = nil; composeNow(gx0, gy0); S.stats.urgentSwaps = (S.stats.urgentSwaps or 0) + 1; S.fw.urgent = true
       elseif move and (not S.job or S.job.gx0 ~= gx0 or S.job.gy0 ~= gy0) then
         S.job = core.newComposer(S.fr, gx0, gy0, cellAt)
       end
@@ -842,6 +956,7 @@ function M.onUpdate(dtReal)
     maybeReload()
     do local c = newClock(); maybeNavgraph(x, y, core.budgetFor(M.cfg, speed, S.still, S.filling), c) end
   end)
+  if S and S.fw then S.fw.luaMs = luaClock() end
   if not ok then
     S.errors = (S.errors or 0) + 1
     if (S.errors % 100) == 1 then log_('E', 'update: ' .. tostring(err)) end
@@ -856,12 +971,21 @@ function M.status()
     level = S.levelName, block = S.block, blockFile = S.blockFile, origin = { S.ox, S.oy },
     objectCells = (function() local n = 0; for _ in pairs(S.cellRecs) do n = n + 1 end; return n end)(),
     forestCells = (function() local n = 0; for _ in pairs(S.forestCells) do n = n + 1 end; return n end)(),
-    queued = { create = #S.createQ, delete = #S.deleteQ, solid = #S.solidQ }, errors = S.errors, stats = S.stats,
+    queued = { create = #S.createQ, delete = #S.deleteQ, solid = #S.solidQ, forestDropping = #S.forestDropping },
+    errors = S.errors, stats = S.stats, hitches = S.hitches,
     cfg = M.cfg, radii = M.radii,
   }
   if dump then dump(st) else print(st) end
   return st
 end
+-- The last long frames and what the streamer did before each (the hitch log), printed.
+function M.hitches()
+  if not S then print('mapng_streamer: not a streamed level'); return nil end
+  print(string.format('%d frames over %d ms of %d (longest %.0f ms):', S.stats.hitches, M.cfg.hitchMs, S.stats.framesTimed, S.stats.hitchMaxMs))
+  for _, h in ipairs(S.hitches) do print('  ' .. h) end
+  return S.hitches
+end
+
 function M.set(k, v)
   M.cfg[k] = v
   if k == 'hideBlock' and S then applyBlockRender(findBlock()) end
