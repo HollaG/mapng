@@ -144,10 +144,19 @@ is where each item's full text, numbers and file names now live.
   - Checked on the 6-chunk repro (2026-12-11): the viaduct's five 5.3 m steps are gone (both carriageways run
     straight through x 512); steps over 0.5 m went 20 -> 15, seam joins 921 -> 926. Plot: scratchpad
     plots/seam_before_after.png.
-  - Still open, another cause: cycleway and gutter steps of 4-7 m at x 512, y -16810 to -16875 (and a 5.8 m gutter
-    at y -14468). These paths are not solved roads: they follow the ground, which climbs 42 -> 52 m on the west
-    side while the east chunk holds them at 57 m. Next: compare the two chunks' ground there (terrain edits vs the
-    seam blend, which moved it by up to 7.2 m).
+  - Still open, another cause (found 2026-12-11, NOT a seam bug): path and service-road decals buried by later
+    ground shaping. Cycleways, footways and service roads are drawn by beamngPedestrian.js at the ground's height
+    when they are laid (decalRoads line ~1593). Service roads are also in the structure graph; the solver grades them
+    and the ground is shaped to its profile afterwards, but these decals have no graph owner, so applySolvedHeights
+    never moves them. On the steep Kent Ridge slope (chunk 6_11, level x 512, y -16872) the ground ended 1-9 m above
+    the decals laid on it (service road 121881954: laid 53.4 m, ground 56.9 m; cycleway 1057587598: laid 42.8 m,
+    ground 51.5 m). The seam shows it: 7_11 lays its side on 6_11's finished ground, so the step is 4-7 m.
+    Measured with temporary logs (scratchpad repro/exp6dbg3.log, exp6dbg4.log; patches debug-z2/z3.patch).
+    Proposed fix: at the level-files stage, settle the path builder's on-ground decals (not bridge, tunnel or raised
+    slab) onto the final ground with terrainDrape(...).drapeAt, as meshRoads.js does, logging how many nodes moved and
+    by how much. It touches every export, so it needs before/after sections and an in-game look at a graded junction
+    on a slope before it ships (not possible from the cloud container). The gutter steps (5.8 m at y -14468) are
+    likely the same: gutters are laid along the road edge before the shaping.
 - **Shelved (2026-12-11), was next: streamed levels (user, 2026-12-10).** Goal: the whole of Singapore playable (footbridges off) at MapNG quality, streamed; a local companion server is fine. Start autonomously once the export is tuned; research the mod's code, test, and send everything needed to run it on Windows. The whole of Singapore
   at MapNG quality, streamed in game as BeamNG.Earth streams the Earth, from chunks MapNG pre-generates (no live
   server). On a new branch forked from release/enhance-map. First step: a feasibility test on the user's PC (load
