@@ -103,15 +103,21 @@ is where each item's full text, numbers and file names now live.
   mmap threshold, per-thread arenas). desktop/main.js glibcMallocEnv sets MALLOC_ARENA_MAX / MMAP_THRESHOLD_ /
   TRIM_THRESHOLD_ for runners on Linux. Owed: the full test suite once run 4 ends (only the desktop tests ran beside
   it); a shorter export with and without the settings, RSS graphed; Windows' own figure on the user's PC. Smaller,
-  later: staged DecalRoad records in chunkSceneStaging (~2.5 MB a chunk of JS heap) could be packed.
-  - e641c96 staged only roads ending within 4 m of a chunk's core edge; run 5's level showed 5,946 lone pairs of
-    cross-chunk road ends left unjoined (some chunks build a road past their core, one 248 m into the next). Replaced:
-    every road is staged again, packed in typed arrays (~96 B a road, ~170 MB for 1.75 M against ~1 GB of records);
-    at the join only roads with an end within 0.3 m of another chunk's end of the same material become records
-    (1.75 M roads sorted and matched in ~6 s). Same output as the in-memory merge (tests/chunkScratch.test.mjs).
-    Run 5's ZIP was built with e641c96, so it has those unjoined pairs: re-export owed.
-  - Seen in run 5's level: chunks build some roads past their core edge (Jalan Gemilang 3/2, chunk 7_3, ends 248 m
-    into 8_3). Not looked into yet; the join hides the doubled stretch only where the ends meet.
+  later: staged DecalRoad records in chunkSceneStaging: packed, below.
+  - Staged roads (932940a): every road staged, packed in typed arrays (~100 B a road, ~170 MB for 1.75 M against
+    ~1 GB of records); at the join only roads with an end within 0.3 m of another chunk's end of the same material
+    become records (1.75 M roads sorted and matched in ~6 s). Same output as the in-memory merge
+    (tests/chunkScratch.test.mjs). The offset into the staged geometry is now a double (2026-12-11): 49 km staged
+    2.35 GiB of road geometry, and the 32-bit offset would have wrapped past 4 GiB (a ~1.4x larger area).
+  - Correction (2026-12-11): e641c96 was NOT a regression. The seam check (scratchpad seamcheck2.py) took each road's
+    chunk from its name, but a joined road keeps its first piece's name (Jalan Gemilang 3/2 s1 "_c7_3" runs 3985 ->
+    4344 m, across the seam at 4096): its 5,946 "lone pairs" are ordinary segment splits inside one chunk. Run 6's level
+    report (export_report.md) reads: 1,771,390 roads staged, 42,250 looked at, 20,576 pairs
+    joined, 1,249 junction ends left, 194 steps over 0.5 m (worst 9.98 m: West Coast Highway and a service road at
+    x 512 / -10240). Run 5 left the same 1,750,814 roads (its zip is gone). The "roads built past core" note was the same
+    misreading. Check seams from export_report.md.
+  - Run 6 (932940a, 2026-12-11; two earlier tries lost to container restarts): all 196 chunks, export peak ~11.1 GB
+    of 12 GB, woodlands_square.zip 24.2 GB; same roads as run 5.
   - Run 5 (2026-12-10, both fixes, no live trims) finished all 196 chunks: export peak 10.1 GB of 12 GB, RSS
     flat ~6 GB through chunk 120, 7-8 GB in the dense centre; woodlands_square.zip 24.2 GB, 376,350 files.
   - Run 4 lost at chunk 152 of 196 (07:00 UTC): a gdb-injected malloc_trim, killed by its timeout, left glibc's arena

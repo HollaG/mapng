@@ -8,8 +8,11 @@ export function createChunkSceneStaging(scratch, putStream) {
   let droppedGroups = 0;
   // Every staged DecalRoad, packed: its two ends (x, y, z, width), drivability, and where its line is in the scratch.
   // A record of objects per road held ~1 GB of the export's heap by chunk 150 of a 49 km level (~1.75 M roads); packed,
-  // 96 bytes a road. Only roads with an end near another chunk's end become records, at the join (roads()).
-  const NF = 9; const NU = 6;   // (F: x0 y0 z0 w0 x1 y1 z1 w1 drivability; U: material chunk flags file offset length)
+  // 100 bytes a road. Only roads with an end near another chunk's end become records, at the join (roads()).
+  // (F: x0 y0 z0 w0 x1 y1 z1 w1 drivability offset; U: material chunk flags file length. The offset into the staged
+  // geometry is a double: the road geometry of a 49 km level is 2.35 GiB, and a 32-bit offset would wrap past 4 GiB
+  // and read another road's line)
+  const NF = 10; const NU = 5;
   let F = new Float64Array(NF * 4096); let U = new Uint32Array(NU * 4096); let roadCount = 0;
   const materialIds = new Map(); const materialList = [];
   const chunkIds = new Map(); const chunkList = [];
@@ -27,10 +30,11 @@ export function createChunkSceneStaging(scratch, putStream) {
     U[i * NU] = idOf(materialIds, materialList, o.material);
     U[i * NU + 1] = idOf(chunkIds, chunkList, String(o.name).split('_c').at(-1));
     U[i * NU + 2] = (o.oneWay === undefined ? 0 : 1) | (o.oneWay ? 2 : 0);
-    U[i * NU + 3] = idOf(fileIds, fileList, ref.file); U[i * NU + 4] = ref.offset; U[i * NU + 5] = ref.length;
+    F[i * NF + 9] = ref.offset;
+    U[i * NU + 3] = idOf(fileIds, fileList, ref.file); U[i * NU + 4] = ref.length;
     return i;
   }
-  const refOf = (i) => ({ file: fileList[U[i * NU + 3]], offset: U[i * NU + 4], length: U[i * NU + 5] });
+  const refOf = (i) => ({ file: fileList[U[i * NU + 3]], offset: F[i * NF + 9], length: U[i * NU + 4] });
   const endOf = (i, at) => {
     const out = []; for (let k = 0; k < 4; k++) { const v = F[i * NF + at * 4 + k]; out.push(Number.isNaN(v) ? undefined : v); }
     while (out.length && out[out.length - 1] === undefined) out.pop();

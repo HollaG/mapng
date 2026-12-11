@@ -167,3 +167,28 @@ test('a real chunked export: a road cut at the core edge by the chunk exporter\'
   assert.ok(logs.some((l) => /roads: 2 road piece\(s\) looked at .*; 1 pair\(s\) cut at a seam joined back into one road/.test(l)), logs.filter((l) => /roads:/.test(l)).join('\n'));
   scratch.cleanup();
 });
+
+test('staged roads: offsets into the staged geometry past 4 GiB are kept whole (a 32-bit offset wraps and reads another road)', async (t) => {
+  const { createChunkSceneStaging } = await import('../services/chunkSceneStaging.js');
+  const { scratch } = staging(t);
+  // (the geometry file as if 4 GiB were staged before these roads: every offset shifted past 2^32, and back on reading)
+  const SHIFT = 2 ** 32 + 7;
+  const far = {
+    ...scratch,
+    append: (key, text) => { const r = scratch.append(key, text); return key === 'road geometry' ? { ...r, offset: r.offset + SHIFT } : r; },
+    read: (ref) => scratch.read(ref.offset >= SHIFT ? { ...ref, offset: ref.offset - SHIFT } : ref),
+  };
+  const out = new Map();
+  const staged = createChunkSceneStaging(far, async (p, parts) => { let s = ''; for await (const x of parts) s += x; out.set(p, s); });
+  const road = (name, x0, x1) => ({ class: 'DecalRoad', name, material: 'm', nodes: [[x0, 0, 0, 5], [x1, 0, 0, 5]] });
+  staged.addItems('items.level.json', [road('a_c0_0', 0, 10), road('stray_c0_0', 50, 60)], true);
+  staged.addItems('items.level.json', [road('a_c1_0', 10, 20)], true);
+  const roads = staged.roads();
+  assert.deepEqual(roads.map((r) => r.o.name).sort(), ['a_c0_0', 'a_c1_0']);
+  const { joinSeamRoads } = await import('../services/chunkMerge.js');
+  const { removed, joins } = joinSeamRoads(roads, undefined, undefined, staged.roadGeometry);
+  assert.equal(joins, 1);
+  await staged.writeScene('lvl', removed);
+  const lines = out.get('items.level.json').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((o) => [o.name, o.nodes[0][0], o.nodes.at(-1)[0]]).sort(), [['a_c0_0', 0, 20], ['stray_c0_0', 50, 60]]);
+});
