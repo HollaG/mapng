@@ -125,7 +125,16 @@ is where each item's full text, numbers and file names now live.
 - **Standing (user, 2026-12-10): every code change that is re-exported ships a fresh Windows 11 x64 portable build**
   with all dependencies copied in (never symlinked node_modules; check the asar holds fs-extra and matches the last
   good listing), sent before the re-run.
-- **Next, after the 49 km export is finished and tuned: streamed levels (user, 2026-12-10).** Goal: the whole of Singapore playable (footbridges off) at MapNG quality, streamed; a local companion server is fine. Start autonomously once the export is tuned; research the mod's code, test, and send everything needed to run it on Windows. The whole of Singapore
+- **Decision (user, 2026-12-11): scope is (1) grid-able cells and (2) large regions exported in chunks, written
+  straight to the zip. No streaming:** the streamed-levels work below is shelved (branch release/streaming kept as
+  it is, its session idle). Owed for refs/output/decisions.md (not in the cloud checkout).
+- **Seam steps in a chunked level (found 2026-12-11, being fixed).** Run 6's export_report.md: 194 road ends at one
+  place and up to 9.98 m apart in height. Worst: West Coast Highway viaduct (bridge=viaduct, layer=2) at the 6_11 /
+  7_11 seam (level x 512, y -17600): 6_11 leaves it at ~13 m, 7_11 lays it flat at 19.5 m. Not seen with chunks
+  6_11 and 7_11 alone; reproduced (5.3 m, 7_11 flat at 19.0 m) with cols 6-8 x rows 10-11: the northern chunk's
+  hand-on changes 7_11's solve. Repro: generateJob/exportJob from the app's cache with a small footprint (session
+  scratchpad repro/). Plot: wch_section.png.
+- **Shelved (2026-12-11), was next: streamed levels (user, 2026-12-10).** Goal: the whole of Singapore playable (footbridges off) at MapNG quality, streamed; a local companion server is fine. Start autonomously once the export is tuned; research the mod's code, test, and send everything needed to run it on Windows. The whole of Singapore
   at MapNG quality, streamed in game as BeamNG.Earth streams the Earth, from chunks MapNG pre-generates (no live
   server). On a new branch forked from release/enhance-map. First step: a feasibility test on the user's PC (load
   two exported chunks and a physics TerrainBlock at runtime; measure load time, frame hitches, DecalRoad and
