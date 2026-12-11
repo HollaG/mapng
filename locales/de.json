@@ -713,6 +713,8 @@
       "bundleOsmHint": "Legt die Kartendaten, aus denen das Level gebaut wurde, ins Level (ein paar MB, vom Spiel nie gelesen), damit ein Fehlerbericht auf genau denselben Daten nachgebaut werden kann.",
       "groundModels": "Boden als Modelle (experimentell)",
       "groundModelsHint": "Der Boden als 3D-Modelle statt als BeamNG-Terrain, so kann ein Level jede Form haben. Es lädt langsamer, und der Terrain-Editor funktioniert darauf nicht.",
+      "streamPackage": "Gestreamtes Level (experimentell)",
+      "streamPackageHint": "Der Inhalt des Levels wird beim Fahren rund um das Auto geladen statt auf einmal, so passt eine ganze Stadt ins Spiel. Braucht ein Level, das in Stücken gebaut wird. Der Streamer ist in der ZIP-Datei des Levels enthalten. Noch nicht im Spiel getestet: siehe docs/streaming/README.md.",
       "buildingTextures": "Gebäudetexturen",
       "buildingTexturesOff": "Nativ",
       "buildingTextures_1k": "Open Source 1k",
@@ -2325,7 +2327,8 @@
       "cleared": "Gelöscht.",
       "busy": "Nicht während ein Auftrag läuft.",
       "web": "In diesem Browser gespeichert: {d} von bis zu {max}."
-    }
+    },
+    "streamPackageWhen": "Für Level, die in Stücken gebaut werden (große Karten)."
   },
   "devUnavailable": {
     "title": "Der Entwickler ist nicht erreichbar.",

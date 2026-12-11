@@ -194,14 +194,17 @@ export function createChunkSceneStaging(scratch, putStream) {
     roadCount: () => roadCount,
     roads,
     roadGeometry,
-    async writeScene(levelName, removed) {
+    // (divertRoad(object): a streamed level's roads go to its stream package, services/streamPackage.js, not the scene)
+    async writeScene(levelName, removed, divertRoad = null) {
       async function* lines(path) {
         for await (const line of scratch.lines(path)) {
           if (!line.startsWith('@')) yield line + '\n';
           else {
             const i = Number(line.slice(1)); const road = records?.get(i);
-            if (!road) yield scratch.read(refOf(i)) + '\n';
-            else if (!removed.has(road.o)) yield scratch.read(road.ref) + '\n';
+            const text = !road ? scratch.read(refOf(i)) : removed.has(road.o) ? null : scratch.read(road.ref);
+            if (text === null) continue;
+            if (divertRoad) { divertRoad(JSON.parse(text)); continue; }
+            yield text + '\n';
           }
         }
       }

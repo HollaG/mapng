@@ -713,6 +713,8 @@
       "bundleOsmHint": "Inserisce nel livello i dati della mappa da cui è stato costruito (pochi MB mai letti dal gioco), così una segnalazione di bug può essere ricostruita esattamente sugli stessi dati.",
       "groundModels": "Terreno come modelli (sperimentale)",
       "groundModelsHint": "Il terreno come modelli 3D invece del terreno di BeamNG, così un livello può avere qualsiasi forma. Si carica più lentamente e l'editor del terreno non funziona su di esso.",
+      "streamPackage": "Livello in streaming (sperimentale)",
+      "streamPackageHint": "Il contenuto del livello viene caricato intorno all'auto mentre guidi invece che tutto insieme, così un'intera città entra nel gioco. Richiede un livello costruito a pezzi. Lo streamer è incluso nello zip del livello. Non ancora provato nel gioco: vedi docs/streaming/README.md.",
       "buildingTextures": "Texture degli edifici",
       "buildingTexturesOff": "Native",
       "buildingTextures_1k": "Open Source 1k",
@@ -2325,7 +2327,8 @@
       "cleared": "Cancellato.",
       "busy": "Non mentre è in corso un lavoro.",
       "web": "Conservato in questo browser: {d} su un massimo di {max}."
-    }
+    },
+    "streamPackageWhen": "Per livelli costruiti a pezzi (mappe grandi)."
   },
   "devUnavailable": {
     "title": "Lo sviluppatore non è disponibile.",

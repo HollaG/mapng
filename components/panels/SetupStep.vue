@@ -170,6 +170,7 @@
       <SettingCard>
         <SettingRow check :model-value="!setup.safeCaps.value" @update:model-value="setup.safeCaps.value = !$event" :label="t('exportPanel.ui.buildEverything')" :more="t('exportPanel.ui.buildEverythingHint')" :more-label="t('build.tune.more')" :less-label="t('build.tune.less')" />
         <SettingRow check v-model="setup.bundleOsm.value" data-testid="bundle-osm" :label="t('exportPanel.ui.bundleOsm')" :more="t('exportPanel.ui.bundleOsmHint')" :more-label="t('build.tune.more')" :less-label="t('build.tune.less')" />
+        <SettingRow check v-model="setup.streamPackage.value" data-testid="stream-package" :label="t('exportPanel.ui.streamPackage')" :hint="t('setup.streamPackageWhen')" :more="t('exportPanel.ui.streamPackageHint')" :more-label="t('build.tune.more')" :less-label="t('build.tune.less')" />
         <SettingRow check v-model="setup.groundModels.value" data-testid="ground-models" :label="t('exportPanel.ui.groundModels')" :hint="groundModelsForced ? t('setup.groundModelsForced') : ''" :more="t('exportPanel.ui.groundModelsHint')" :more-label="t('build.tune.more')" :less-label="t('build.tune.less')" />
       </SettingCard>
     </SettingSection>

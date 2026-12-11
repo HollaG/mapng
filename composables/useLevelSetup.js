@@ -27,6 +27,8 @@ const FIELDS = [
   ['safeCaps', 'mapng_beamNGSafeCaps', (r) => r !== 'false', String],
   ['bundleOsm', 'mapng_beamNGBundleOsm', (r) => r !== 'false', String],
   ['groundModels', 'mapng_beamNGGroundModels', (r) => r === 'true', String],
+  // (a level built in pieces, written as a streamed level: services/streamPackage.js, docs/streaming/README.md)
+  ['streamPackage', 'mapng_beamNGStreamPackage', (r) => r === 'true', String],
   // (off unless switched on: since 0.3.1 a town street with no parking tags is built at its driving width)
   ['assumeParking', 'mapng_beamNGAssumeParking', (r) => r === 'true', String],
   ['followSurvey', 'mapng_beamNGFollowSurvey', (r) => r !== 'false', String],

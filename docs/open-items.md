@@ -1,6 +1,6 @@
 # MapNG open items
 
-Last reviewed: 2026-12-09 (dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
+Last reviewed: 2026-12-10 (streaming entry; dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
 
 The short "now" board: current work, what waits on someone, and checks owed on shipped work. The other tracking
 files: `refs/output/backlog.md` holds everything wanted later, by area; `refs/output/releases.md` what shipped;
@@ -125,9 +125,12 @@ is where each item's full text, numbers and file names now live.
 - **Standing (user, 2026-12-10): every code change that is re-exported ships a fresh Windows 11 x64 portable build**
   with all dependencies copied in (never symlinked node_modules; check the asar holds fs-extra and matches the last
   good listing), sent before the re-run.
-- **Decision (user, 2026-12-11): scope is (1) grid-able cells and (2) large regions exported in chunks, written
-  straight to the zip. No streaming:** the streamed-levels work below is shelved (branch release/streaming kept as
-  it is, its session idle). Owed for refs/output/decisions.md (not in the cloud checkout).
+- **Decision (user, 2026-12-11, evening): streaming is back on.** Earlier the same day the user had shelved it
+  (scope then: grid-able cells and large regions in chunks). Why: an 8192 px load-all level of central Singapore
+  (1.5 GB) takes unacceptably long to load, and a dense 16 km map at 2 m/px cannot be exported in one go on a normal PC
+  (measured 2026-12-11: killed at 13.4 GB a third of the way through, laying sidewalks; 350 k features, 3.1 M map
+  points, 100 k roads). release/streaming merged into release/enhance-map. Owed for refs/output/decisions.md (not in the
+  cloud checkout).
 - **Seam steps in a chunked level (found 2026-12-11; roads named differently per chunk fixed, path steps open).** Run 6's export_report.md: 194 road ends at one
   place and up to 9.98 m apart in height. Worst: West Coast Highway viaduct (bridge=viaduct, layer=2) at the 6_11 /
   7_11 seam (level x 512, y -17600): 6_11 leaves it at ~13 m, 7_11 lays it flat at 19.5 m. Not seen with chunks
@@ -154,20 +157,41 @@ is where each item's full text, numbers and file names now live.
     beside a graded service road on a steep slope.
   - Still open: two gutter steps of 5.7-5.8 m at x 512 (y -14468, -16806). Likely the same cause (gutters laid along
     the road edge before the shaping); not yet checked.
-- **Shelved (2026-12-11), was next: streamed levels (user, 2026-12-10).** Goal: the whole of Singapore playable (footbridges off) at MapNG quality, streamed; a local companion server is fine. Start autonomously once the export is tuned; research the mod's code, test, and send everything needed to run it on Windows. The whole of Singapore
-  at MapNG quality, streamed in game as BeamNG.Earth streams the Earth, from chunks MapNG pre-generates (no live
-  server). On a new branch forked from release/enhance-map. First step: a feasibility test on the user's PC (load
-  two exported chunks and a physics TerrainBlock at runtime; measure load time, frame hitches, DecalRoad and
-  collision cost, memory, a drive across a seam after a world shift). Research from BeamNG.Earth's source (MIT,
-  github.com/TecnaGamer/BeamNG.Earth at 56840f1, mod/beamng_earth/lua/ge/extensions/beamngEarth/):
-  - physics: one TerrainBlock, render off, re-imported round the car (terrain.lua:1, :537 importMaps; core.lua:10);
-  - far ground: TSStatic, collisionType None, dynamic true (static ones redraw the sun's shadow map; farfield.lua:449-466);
-  - roads: DecalRoads on the hidden block, 256 m tiles, ~0.45 ms per 100 nodes (roads.lua:1-17, :101, :934-939);
-  - collision only near the car, rebuilds (20-56 ms) at most every 6 s (roads.lua:89-104); trees solid within 200 m
-    (trees.lua:73);
-  - world shift at 15 km (rebase.lua DEFAULT_DISTANCE), vehicles by setClusterPosRelRot (rebase.lua moveVehicles);
-  - AI: map.reset(nodes), the nodes built over several frames (navgraph.lua:657);
-  - its baking (tools/bake_area.py, server/bnwt.py) is road plans and input data only: meshes are built live.
+- **Streamed levels: a prototype on branch release/streaming (user, 2026-12-10; started 2026-12-10).** Goal: the
+  whole of Singapore playable (footbridges off) at MapNG quality, loaded round the car as BeamNG.Earth streams the
+  Earth; 2 m/px first, 1 m/px the aim; a local server allowed (not needed: see the design). Where: docs/streaming/
+  design.md (architecture, format, budgets, risks, every BeamNG.Earth fact with its file:line at 56840f1) and
+  README.md (install, the feasibility tests); services/streamPackage.js, chunkMerge.js `stream`, chunkedExport.js
+  `streamPackage`; beamng/mapng_streamer (the Lua, carried in every streamed level's zip); Setup > Limits
+  "Streamed level" (7 languages), which also builds any map over 2048 px in chunks (App.vue, chunkFromSide).
+  - Done here: package writer + tests; streamer Lua (LuaJIT: compiles, its .ter equals the JS one byte for byte, a
+    drive with the engine faked: tests/lua/sim.lua); a 3.6 km 1 m/px export of a Bukit Timah patch at real chunk size
+    (Mapterhorn z12 heights, made-up streets; 58 s, 1.4 GB peak): physics cells within 1 mm of 2.1 M drawn ground
+    vertices (scripts/streaming/checkPackage.mjs); plots docs/streaming/img/.
+  - 2026-12-10, more here: MapNG's real Generate + Export on real Singapore OSM (Holland Village, OSM API; Overpass
+    down), 2.56 km at 1 m/px: cells within 0.4 mm of the drawn ground, lint clean (lintLevel now reads streamed
+    objects), grass split into its own 150 m layer (live forest items 1.08 M -> 51 k), composer sliced for a Lua with no
+    JIT; edge cases (teleport, rebase, 80 m/s, a cut cell file) pass.
+  - Decision (user, 2026-12-10): grass as BeamNG.Earth does it: the game's GroundCover on the hidden TerrainBlock's
+    layers, flushGroundCoverGrids at every block move, no grass clumps in a streamed level (design.md 3.9, 10b). To
+    copy into refs/output/decisions.md (not in the cloud container). Seen: a 1.04 m road step at a seam on Farrer Road (the chunked export's, not the stream's).
+  - In game (user, 2026-12-10, the Holland sample): it loads and draws; ~6 GB. Found and fixed (design.md section
+    12): the block composer failed in the game's LuaJIT (the car fell at the block's edge); traffic spawned before the
+    road graph (traffic.lua:476 crash, and the low-speed freezes: gone with traffic deleted); full grass froze ~800 ms
+    a second. Ported from BeamNG.Earth: traffic held until the first graph, the graph clipped to the block, an edge
+    guard, Lua garbage pacing (gcpace, MIT), the engine-Ticking debt, new-shape and Forest caps, roads to 700 m, grass
+    at 0.2. Still open: freezes after frames where the streamer did nothing at 55+ km/h; the hitch line now names the
+    engine phase and any full Lua collection. None of the fixes has run in the game yet.
+  - Waiting on the user: a drive with stream.5 / the patched sample, sending the `mapngStreamer` hitch and `last 10 s`
+    lines, with and without traffic. Fallback if streaming stays choppy: the load-all export of a part of Singapore
+    (README section 5; checked here on Holland Village, 429.8 MB, 0 lint errors).
+  - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes, and smaller building cells (ours average
+    3.4 MB of XML a cell, the largest 38.7 MB; BeamNG.Earth's are 5-13 k triangles a 256 m tile, binary).; mark the
+    DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
+    do (engine-probes.md P1: it re-clips by itself, no object raycasts); the game's "bindless ... cbv array exhausted
+    (8192 slots)" warnings with ~11 k streamed objects (cost unknown: watch the hitch lines' Render phase).
+  - Later: rebase is translation-only and off (AI map data, trailers, level-wide objects not moved); decals stay
+    level-wide; the ground models' collision copy could go if roads draw right on the hidden block.
 - **Owed:** the full 49 km Export again with the grass fix (in progress in the cloud session); the line on the 0.3.11 release page once its draft exists; a look at a chunked level's 2D and 3D preview and
   the What to build counts in the app.
 

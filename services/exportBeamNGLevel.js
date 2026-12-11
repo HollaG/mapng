@@ -43,6 +43,8 @@ export async function exportBeamNGLevel(terrainData, center, options = {}) {
   // a chunked level (services/chunkedGenerate.js): the overview stands for the previews only; every chunk is generated
   // again from the download cache and exported, then the chunks merged into one level
   if (terrainData?.chunked && !Array.isArray(options.chunkCore)) return exportChunkedFromOverview(terrainData, center, options);
+  // (a streamed level is a level built in pieces: services/streamPackage.js)
+  if (options.streamPackage && !Array.isArray(options.chunkCore)) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Streamed level: asked for, not made: this map is not built in pieces (only large maps are); the level is exported whole as usual.`);
   // Every module logs to the console (OSM, roads, bridges, buildings...); the
   // export keeps its share of that for export_report.txt.
   const jobLog = captureConsole();

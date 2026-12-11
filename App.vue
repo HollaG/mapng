@@ -247,7 +247,8 @@ import { DEFAULT_GAP_FILL_SOURCE } from './services/gapFillSources.js';
 import { normalizeFallbackSource } from './services/elevationFallback.js';
 import { computeUploadedCropBounds, nativeSquareAt } from './services/uploadBounds';
 import { layoutGrid, WEB_MAX_SIDE, tilesFromTerrain, tilesFrame } from './services/tileLayout.js';
-import { needsChunks } from './services/chunkedGenerate.js';
+import { needsChunks, chunkFromSide } from './services/chunkedGenerate.js';
+import { useLevelSetup } from './composables/useLevelSetup.js';
 import { corridorGrid } from './services/roadCorridor.js';
 import { stretchBetween, cumulative } from './services/roadPick.js';
 const store = useMainStore();
@@ -925,6 +926,8 @@ const handleGenerate = async (showPreview, fetchOSM, elevationSource = 'default'
       // rectangle centred on its middle; a footprint that fills a power-of-two square is generated as today's square
       // (a TerrainBlock); any other shape carries its footprint (ground models at export). One tile: as before.
       let genCenter = center.value; let genSize = resolution.value;
+      // (a streamed level is built in chunks whatever its size past one chunk: Setup's "Streamed level", desktop only)
+      const streamWanted = desktopApp && !!useLevelSetup().streamPackage.value;
       // road mode (refs/output/road-mode-plan.md): the chosen stretch widened either side; its grid and row runs from
       // services/roadCorridor.js (the same frame and pixels Generate uses); always ground models
       if (store.areaMode === 'road') {
@@ -936,7 +939,7 @@ const handleGenerate = async (showPreview, fetchOSM, elevationSource = 'default'
         genCenter = g.center; genSize = { width: g.width, height: g.height };
         generationOptions.footprint = { runs: g.runs };
         // (past one grid's square: built in chunks, services/chunkedGenerate.js)
-        if (needsChunks(g.width, g.height)) generationOptions.chunked = { W: g.width, H: g.height, mpp };
+        if (needsChunks(g.width, g.height, chunkFromSide(streamWanted))) generationOptions.chunked = { W: g.width, H: g.height, mpp };
         generationOptions.road = { pts: stretchBetween(r.pts, r.startM, r.endM), halfWidthM: g.halfWidthM, names: r.names || [], refs: r.refs || [], highway: r.highway || 'road' };
         console.log(`[Road mode] ${(Math.abs(r.endM - r.startM) / 1000).toFixed(2)} km of ${[...(r.refs || []), ...(r.names || [])].join(' / ') || 'road'}, ${g.halfWidthM} m either side: a ${g.width}×${g.height} grid, corridor ${g.areaPx} px (${g.runs.length} row runs).`);
       } else if (store.tiles.length > 1) {
@@ -949,11 +952,19 @@ const handleGenerate = async (showPreview, fetchOSM, elevationSource = 'default'
         genCenter = tilesFrame(center.value, store.tiles.map((t) => ({ dx: Math.round(t.dx * R), dy: Math.round(t.dy * R) })), R, mpp, store.tileAnchor).center;
         genSize = g.terrainBlock ? g.width : { width: g.width, height: g.height };
         if (!g.terrainBlock && g.areaPx < g.width * g.height) generationOptions.footprint = g.rects;
-        if (g.chunked) { generationOptions.footprint = g.rects; generationOptions.chunked = { W: g.width, H: g.height, mpp }; }
+        if (g.chunked || needsChunks(g.width, g.height, chunkFromSide(streamWanted))) { generationOptions.footprint = g.rects; generationOptions.chunked = { W: g.width, H: g.height, mpp }; }
         // (what the tiles were: the previews, share codes and the desktop's Modify read them back; plain numbers, as
         // this goes to a worker or the desktop app)
         generationOptions.tiles = { list: store.tiles.map((t) => ({ dx: t.dx, dy: t.dy })), tilePx: R, anchor: { lat: center.value.lat, lng: center.value.lng }, anchorAt: store.tileAnchor, together: !!store.tilesTogether, snap: !!store.tilesSnap };
         console.log(`[Tiles] ${store.tiles.length} tiles: a ${g.width}×${g.height} grid, ${g.terrainBlock ? 'a power-of-two square (TerrainBlock)' : `ground models${generationOptions.footprint ? ', footprint ' + g.areaPx + ' px' : ''}`}${g.overlaps ? ', overlaps fetched once' : ''}${g.islands ? ', islands' : ''}.`);
+      }
+      // one square tile, streamed: built in chunks too (its footprint the whole square)
+      if (streamWanted && store.areaMode !== 'road' && store.tiles.length <= 1 && !generationOptions.chunked && !store.areaAngle && !uploadedElevationFile.value) {
+        const R = Number(resolution.value); const mpp = Number(processingMpp || 1);
+        if (needsChunks(R, R, chunkFromSide(true))) {
+          generationOptions.footprint = [[0, 0, R, R]]; generationOptions.chunked = { W: R, H: R, mpp };
+          console.log(`[Streamed level] one ${R} px tile built in chunks of 2048 px, so it can be streamed (services/streamPackage.js).`);
+        }
       }
       // a turned area (refs/output/rotation-plan.md): one tile in tile mode, no uploaded elevation
       if (store.areaMode !== 'road' && store.tiles.length === 1 && store.areaAngle && !uploadedElevationFile.value) {

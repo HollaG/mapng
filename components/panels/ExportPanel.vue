@@ -998,6 +998,7 @@ const beamNGFollowSurvey = setup.followSurvey;
 const beamNGBundleOsm = setup.bundleOsm;
 // (experimental, off unless switched on: the ground as models, no TerrainBlock: exportBeamNGLevel.js groundAsModels)
 const beamNGGroundModels = setup.groundModels;
+const beamNGStreamPackage = setup.streamPackage;
 // (Fine-tuning: sidewalks as flat decals instead of raised meshes; exportBeamNGLevel.js sidewalkStyle)
 const beamNGDecalSidewalks = setup.decalSidewalks;
 // (Fine-tuning: road surfaces as MapNG's decal roads, or experimental Hero Roads; exportBeamNGLevel.js roadSurface)
@@ -2482,6 +2483,7 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
       roadsFollowSurvey: advanced ? beamNGFollowSurvey.value : true,
       bundleOsm: advanced ? beamNGBundleOsm.value : true,
       groundAsModels: advanced && beamNGGroundModels.value,
+      streamPackage: advanced && beamNGStreamPackage.value,
       sidewalkStyle: advanced && beamNGDecalSidewalks.value ? 'decal' : 'mesh',
       roadSurface: advanced && ['hero', 'mesh'].includes(beamNGRoadSurface.value) ? beamNGRoadSurface.value : 'decal',
       curbHeight: advanced ? beamNGCurbHeight.value : 'standard',
@@ -2529,6 +2531,7 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
       roadsFollowSurvey: advanced ? beamNGFollowSurvey.value : true,
       bundleOsm: advanced ? beamNGBundleOsm.value : true,
       groundAsModels: advanced && beamNGGroundModels.value,
+      streamPackage: advanced && beamNGStreamPackage.value,
       sidewalkStyle: advanced && beamNGDecalSidewalks.value ? 'decal' : 'mesh',
       roadSurface: advanced && ['hero', 'mesh'].includes(beamNGRoadSurface.value) ? beamNGRoadSurface.value : 'decal',
       curbHeight: advanced ? beamNGCurbHeight.value : 'standard',

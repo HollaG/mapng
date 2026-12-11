@@ -718,6 +718,8 @@
       "bundleOsmHint": "Puts the map data the level was built from into it (a few MB the game never reads), so a bug report can be rebuilt on exactly the same data.",
       "groundModels": "Ground as models (experimental)",
       "groundModelsHint": "The ground as 3D models instead of BeamNG's terrain, so a level can be any shape. It loads slower, and the terrain editor does not work on it.",
+      "streamPackage": "Streamed level (experimental)",
+      "streamPackageHint": "The level's content is loaded round the car as you drive instead of all at once, so a whole city fits in the game. Needs a level built in pieces. The streamer comes inside the level's zip. Not yet tested in the game: see docs/streaming/README.md.",
       "buildingTextures": "Building textures",
       "buildingTexturesOff": "Native",
       "buildingTextures_1k": "Open Source 1k",
@@ -2325,7 +2327,8 @@
       "cleared": "Cleared.",
       "busy": "Not while a job runs.",
       "web": "Kept in this browser: {d} of up to {max}."
-    }
+    },
+    "streamPackageWhen": "For levels built in pieces (large maps)."
   },
   "devUnavailable": {
     "title": "The developer is unavailable.",

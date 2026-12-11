@@ -7,6 +7,7 @@ import { createChunkMerger } from './chunkMerge.js';
 import { seamRoadLookup, seamRoadsForFuture } from './chunkSeamRoads.js';
 import { revokeTerrainTextureUrls } from './textureOnDemand.js';
 import { GRASS_CLUMP_MAX_INSTANCES } from './grassClumps.js';
+import { groundCellPxFor } from './streamPackage.js';
 
 export const SEAM_EASE_PX = 64;
 
@@ -105,7 +106,8 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
   // applying it again planted 1.5 million clumps a chunk, 204 million by chunk 137 of a 49 km level, 38 GB of
   // staged scene data that filled the disk (2026-12-09). Spread over the level's area as a density every chunk keeps)
   const levelAreaM2 = chunks.reduce((a, c) => a + Math.max(0, c.core[2] - c.core[0]) * Math.max(0, c.core[3] - c.core[1]), 0) * mpp * mpp;
-  if (options.grassClumpMaxPerM2 == null && levelAreaM2 > 0) {
+  // (a streamed level has no grass clumps: its grass is the game's GroundCover on the hidden TerrainBlock)
+  if (options.grassClumpMaxPerM2 == null && levelAreaM2 > 0 && !options.streamPackage) {
     options = { ...options, grassClumpMaxPerM2: GRASS_CLUMP_MAX_INSTANCES / levelAreaM2 };
     log(`Grass clumps: the level's cap of ${GRASS_CLUMP_MAX_INSTANCES} over ${(levelAreaM2 / 1e6).toFixed(1)} km²: at most ${options.grassClumpMaxPerM2.toFixed(4)} a square metre in every chunk.`);
   }
@@ -128,7 +130,13 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
   const own = sink ? null : new JSZip();
   const out = sink || { put: (p, d) => { own.file(p, d); }, has: (p) => !!own.file(p) };
   const bounds = { north: L.latOf(0), south: L.latOf(H), west: L.lngOf(0), east: L.lngOf(W) };
-  const merger = createChunkMerger(out, levelName, { log: say, bounds, levelInfo, sizeM: [W * mpp, H * mpp], scratch });
+  // (options.streamPackage: a streamed level, services/streamPackage.js: the merge writes the stream package)
+  const streamed = !!options.streamPackage;
+  // (the export works on a power-of-two grid: a chunk of another size is resampled, and its ground cells would not be
+  // the level's samples)
+  if (streamed && (size & (size - 1))) throw new Error(`A streamed level needs chunks of a power of two pixels, not ${size}.`);
+  if (streamed) say(`streamed level: the chunks' objects, roads and forest go to the stream package in cells, their ground to height cells; the game's streamer (beamng/mapng_streamer) loads them round the car`);
+  const merger = createChunkMerger(out, levelName, { log: say, bounds, levelInfo, sizeM: [W * mpp, H * mpp], scratch, stream: streamed ? { W, H, mpp, cellPx: groundCellPxFor(size - overlap) } : null });
   // (a failure says which chunk it was in, and at which step: one of many, each minutes long)
   const inChunk = async (c, k, what, run) => {
     try { return await run(); } catch (e) {
@@ -162,7 +170,9 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
           ...options, levelName: chunkLevel, previewTitle: options.levelName || levelName, groundAsModels: true,
           groundShape: { size: c.size, runs: c.runs },
           chunkCore: [c.core[0] - c.x0, c.core[1] - c.y0, c.core[2] - c.x0, c.core[3] - c.y0],
-          seamBlend, seamRoads, keepFinalHeights: true,
+          seamBlend, seamRoads, keepFinalHeights: true, keepFinalLayers: streamed,
+          // (streamed: the grass is the game's GroundCover on the hidden TerrainBlock, as BeamNG.Earth's)
+          ...(streamed ? { groundCoverOnTerrain: true } : {}),
         }));
       } finally {
         revokeTerrainTextureUrls(td);
@@ -197,7 +207,19 @@ export async function exportChunked({ JSZip, footprint, W, H, center, mpp, level
       const bytes = typeof res.blob?.arrayBuffer === 'function' ? await res.blob.arrayBuffer() : res.blob;
       zip = await JSZip.loadAsync(bytes);
     }
-    await merger.add({ zip, key: c.key, levelName: chunkLevel, offsetM: L.chunkOffsetM(c), minHeight: res.finalMinHeight });
+    // (streamed: the chunk's final heights and terrain layers for the ground cells; its footprint makes holes)
+    let ground = null;
+    if (streamed) {
+      const rows = new Map();
+      for (const [y, p, q] of c.runs || []) { const l = rows.get(y) || []; l.push([p, q]); rows.set(y, l); }
+      const full = !c.runs;
+      ground = {
+        heights: res.finalHeights, layers: res.finalLayerMap || null, materials: res.finalMaterialNames || null,
+        chunk: { key: c.key, x0: c.x0, y0: c.y0, size: c.size, core: c.core },
+        inShape: full ? null : (gx, gy) => { const l = rows.get(gy - c.y0); if (!l) return false; const x = gx - c.x0; return l.some(([p, q]) => x >= p && x < q); },
+      };
+    }
+    await merger.add({ zip, key: c.key, levelName: chunkLevel, offsetM: L.chunkOffsetM(c), minHeight: res.finalMinHeight, ground });
     stage('merge-chunk-end');
     times.push({ key: c.key, ms: Date.now() - t0 });
     say(`chunk ${c.key} (${k + 1}/${chunks.length}): ${((Date.now() - t0) / 1000).toFixed(1)} s${blended ? ', seam blended toward finished neighbours' : ''}`);

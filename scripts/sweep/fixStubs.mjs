@@ -29,6 +29,12 @@ for (const name of Object.keys(zip.files)) {
     try { title = JSON.parse(await info.async('string')).title || ''; } catch { /* no title */ }
     zip.file(name, await renderLevelCard(title));
   }
+  // (any other picture, as a chunked level's per-chunk textures: a flat one of its kind; a normal map flat, an AO
+  // white, the rest grey)
+  else if (name.endsWith('.png')) {
+    const bg = /_nm(_sm)?\.png$/.test(name) ? '#8080ff' : /_ao(_sm)?\.png$/.test(name) ? '#ffffff' : '#808080';
+    zip.file(name, await sharp({ create: { width: 512, height: 512, channels: 3, background: bg } }).png().toBuffer());
+  }
   else { console.log('left stub:', name); continue; }
   fixed++;
 }

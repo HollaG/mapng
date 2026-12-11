@@ -20,6 +20,11 @@ export const CHUNKED_FROM_SIDE = 16384;
 export const paddedSide = (W, H) => { let s = 1; while (s < Math.max(W, H)) s *= 2; return s; };
 /** Whether a W x H footprint grid is generated in chunks. */
 export const needsChunks = (W, H, from = CHUNKED_FROM_SIDE) => paddedSide(W, H) > from;
+/**
+ * The side above which a map is built in chunks: CHUNKED_FROM_SIDE, or, for a streamed level (Setup's "Streamed
+ * level", services/streamPackage.js), anything bigger than one chunk, since only a level built in chunks is streamed.
+ */
+export const chunkFromSide = (streamed) => (streamed ? 2048 : CHUNKED_FROM_SIDE);
 
 /** A footprint (rects or runs) on a W x H grid, scaled down by the whole factor f: row runs on ceil(W/f) x ceil(H/f). */
 export function scaleFootprint(footprint, W, H, f) {
