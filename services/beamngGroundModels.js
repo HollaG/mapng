@@ -137,10 +137,10 @@ export function groundModelMaterialDefs(levelName, surfaces, terrainDefs, worldS
  * ({ width, height, heightMap, minHeight }: z is height - minHeight, as the TerrainBlock's); layerMap and the terrain
  * materials say each square's surface and holes; keepSquare(i, j) false leaves a square out (a shaped level: tiles, a road's corridor).
  */
-export async function generateGroundModelDAEs(terrain, sq, { layerMap, materialNames, materialDefs, keepSquare = null, isLevelEdge = null, maxError = undefined }) {
+export async function generateGroundModelDAEs(terrain, sq, { layerMap, materialNames, materialDefs, keepSquare = null, isLevelEdge = null, maxError = undefined, tile = undefined }) {
   // (a square's surface: its terrain material, so each keeps its own ground model and detail)
   const groundModelOf = (L) => (materialNames || [])[L] || 'DefaultMaterial';
-  const { tiles, groundModels, summary } = buildGroundTiles(terrain, sq, { layerMap, groundModelOf, keepSquare, isLevelEdge, ...(maxError > 0 ? { maxError } : {}) });
+  const { tiles, groundModels, summary } = buildGroundTiles(terrain, sq, { layerMap, groundModelOf, keepSquare, isLevelEdge, ...(maxError > 0 ? { maxError } : {}), ...(tile > 0 ? { tile } : {}) });
   const roots = [];
   for (const t of tiles) {
     const base00 = new THREE.Group(); base00.name = 'base00';

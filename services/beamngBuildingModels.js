@@ -12,7 +12,7 @@ import { geoToWorldPoint, terrainDrape, terrainGroundAt } from './terrainLookup.
 import { buildingTileScene } from './buildingTiles.js';
 import { parallelMap, parallelThreads } from './parallel.js';
 import { part } from './tagModels.js';
-import { exportState } from './beamngExportState.js';
+import { exportState, STREAM_MODEL_TILE_M } from './beamngExportState.js';
 import { fuelLayout } from './beamngStreetFurniture.js';
 import { writeDaes } from './beamngModelFiles.js';
 
@@ -271,7 +271,8 @@ export async function generateOSMObjectsDAE(terrainData, worldSize, reportStats 
 // BUILDING_TILE_M (a 16 km map: ~1000 shapes of 512 m, not 4000 of 256 m)
 const BUILDING_TILES_ACROSS = 32;
 
-export const buildingTileSize = (worldSize) => Math.max(BUILDING_TILE_M, worldSize / BUILDING_TILES_ACROSS);
+// (a chunk of a streamed level: smaller tiles, beamngExportState.js STREAM_MODEL_TILE_M)
+export const buildingTileSize = (worldSize) => (exportState.streamedModels ? STREAM_MODEL_TILE_M : Math.max(BUILDING_TILE_M, worldSize / BUILDING_TILES_ACROSS));
 
 /**
  * One Collada shape per building tile: base00 > start01 > the full meshes

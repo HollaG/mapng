@@ -59,7 +59,19 @@ export const exportState = {
   chunkOwns: null,
   // a chunk's seam blend moved its ground near a finished neighbour: what lies on it moves by the same: dz(x, y)
   chunkZAdjust: null,
+  // a chunk of a streamed level (services/streamPackage.js): its models are cut smaller (STREAM_GROUND_TILE,
+  // STREAM_MODEL_TILE_M), since the game parses each new one on its main thread as the car reaches it
+  streamedModels: false,
 };
+
+// Streamed levels' model sizes. The game reads a model the first time it is shown, on its main thread, ~3 ms per
+// 1,000 triangles (BeamNG.Earth's probe: 415 ms for 131 k), and the streamer shows one new model a frame: the
+// largest model is the longest freeze. Measured on a streamed 16 km of central Singapore at 2 m/px (2026-12-11):
+// ground tiles of 256 squares median 64 k triangles, 407 of 1,369 over 100 k; buildings in 256 m tiles median 11 k,
+// 45 over 100 k. BeamNG.Earth keeps its own to 5-13 k a tile. A quarter of the area each: ground tiles of 128
+// squares (at most ~41 k triangles with the collision copy), buildings and sidewalks in 128 m tiles.
+export const STREAM_GROUND_TILE = 128;
+export const STREAM_MODEL_TILE_M = 128;
 
 const ROAD_EDGE_MARGIN_M = 15;
 

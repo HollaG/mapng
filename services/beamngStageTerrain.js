@@ -25,7 +25,7 @@ import {
   roundTo, BEAMNG_EXPORT_SERVICE_LOG, getTerrainHeightAtWorldXY, generatePersistentId, inRingXY, formatNumber,
   formatBytes,
 } from './beamngExportBase.js';
-import { exportState } from './beamngExportState.js';
+import { exportState, STREAM_GROUND_TILE } from './beamngExportState.js';
 import {
   getTerrainTextureBlob, fitBaseTexture, paintTextureOutsideShape, SHAPE_MASK_MAX_PX, buildVegetationMask,
   generateHeightmapPng, generatePreviewBlob, PREVIEW_W, PREVIEW_H,
@@ -637,6 +637,8 @@ export async function exportThumbnail(ex) {
       layerMap: terLayerMap, materialNames: pbrResult?.materialNames, materialDefs: pbrResult?.materialDefs, keepSquare: chunkSquareFilter(footprint?.keepSquare || groundKeepSquare), maxError: groundMaxError,
       // (the edge wall stands where the level's ground ends, not where a chunk hands over to its neighbour)
       isLevelEdge: (i, j) => { const keep = footprint?.keepSquare || groundKeepSquare; return !keep || !keep(i, j); },
+      // (a streamed level's chunk: smaller tiles, each read by the game on its main thread when first shown)
+      ...(exportState.streamedModels ? { tile: STREAM_GROUND_TILE } : {}),
     });
     const gs = groundModels.summary;
     console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground edge: ${gs.skirtTriangles ? `${formatNumber(gs.skirtTriangles, 0)} triangles of wall, ${gs.skirtM} m down from the ground's cut edge (drawn only, no collision)` : 'no edge to wall in (none of this part\'s ground ends at the level\'s edge)'}.`);

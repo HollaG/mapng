@@ -5,7 +5,7 @@ import { shapingSwitches } from './structures/shaping.js';
 import { DEFAULT_SIDEWALK_LOOK, setCurbHeight } from './beamngSidewalks.js';
 import { contentOn } from './buildContent.js';
 import { BEAMNG_EXPORT_SERVICE_LOG, computeBeamNGTerrainSize } from './beamngExportBase.js';
-import { exportState, setSafeCaps, setPaintSwitches } from './beamngExportState.js';
+import { exportState, setSafeCaps, setPaintSwitches, STREAM_GROUND_TILE, STREAM_MODEL_TILE_M } from './beamngExportState.js';
 import { exportPhaseWeights } from './beamngExportReport.js';
 
 export function exportSetup(ex) {
@@ -85,6 +85,8 @@ export function exportSetup(ex) {
     onProgress,
   } = options;
   exportState.groundAsModels = !!groundAsModels;
+  exportState.streamedModels = !!(options.streamPackage && Array.isArray(chunkCore));
+  console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Model sizes: ${exportState.streamedModels ? `a streamed level's chunk: ground models of ${STREAM_GROUND_TILE} squares, buildings and sidewalks in ${STREAM_MODEL_TILE_M} m tiles (the game reads each new model on its main thread as the car reaches it)` : 'as for a level loaded whole'}.`);
   exportState.chunkZAdjust = null;
   {
     // (the chunk's test in its own world metres: pixel x = x / sq + N / 2, row y = N / 2 - y / sq)
