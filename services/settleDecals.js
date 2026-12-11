@@ -9,15 +9,21 @@
 
 /** How high a settled decal sits over the ground: as the path builder lays it (geoToWorldPoint's zOffset). */
 export const SETTLE_LIFT_M = 0.1;
+/**
+ * How far a node may come down onto the ground. Up, always: a path the terrain steps buried. Down, only this far: the
+ * ground falls away from a path laid on it where it was dug out, a river's bed, a cutting, room under a deck, and the
+ * path's end at the water's edge was taken 16 m down into the Singapore River's bed (Boat Quay, 2026-12-11).
+ */
+export const SETTLE_MAX_FALL_M = 1;
 
 /**
  * Settle every decal marked `__settle` (non-enumerable, set by the path builder) onto the ground: each node's height
- * becomes drapeAt(x, y) + lift, drapeAt in the same heights as the nodes (over the terrain's minimum). groups: the
+ * becomes drapeAt(x, y) + lift (but at most maxFall below where it was), drapeAt in the same heights as the nodes (over the terrain's minimum). groups: the
  * decal-road scene tree (SimGroups with __items). Returns { decals, nodes, moved (over 5 cm), up, down (the largest
- * rise and fall, metres), over05 (nodes moved more than 0.5 m), worstUp, worstDown ({ name, x, y, from, to }: where) }.
+ * rise and fall, metres), over05 (nodes moved more than 0.5 m), held (nodes stopped maxFall down, the ground further below), worstUp, worstDown ({ name, x, y, from, to }: where) }.
  */
-export function settleOntoGround(groups, drapeAt, { lift = SETTLE_LIFT_M } = {}) {
-  const stats = { decals: 0, nodes: 0, moved: 0, up: 0, down: 0, over05: 0, worstUp: null, worstDown: null };
+export function settleOntoGround(groups, drapeAt, { lift = SETTLE_LIFT_M, maxFall = SETTLE_MAX_FALL_M } = {}) {
+  const stats = { decals: 0, nodes: 0, moved: 0, up: 0, down: 0, over05: 0, held: 0, worstUp: null, worstDown: null };
   const walk = (items) => {
     for (const d of items || []) {
       if (Array.isArray(d?.__items)) walk(d.__items);
@@ -26,7 +32,9 @@ export function settleOntoGround(groups, drapeAt, { lift = SETTLE_LIFT_M } = {})
       for (const n of d.nodes) {
         const g = drapeAt(n[0], n[1]);
         if (!Number.isFinite(g)) continue;
-        const z = g + lift; const dz = z - n[2];
+        let z = g + lift;
+        if (z < n[2] - maxFall) { z = n[2] - maxFall; stats.held++; }
+        const dz = z - n[2];
         stats.nodes++;
         if (Math.abs(dz) > 0.05) stats.moved++;
         if (Math.abs(dz) > 0.5) stats.over05++;

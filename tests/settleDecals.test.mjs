@@ -17,13 +17,13 @@ test('settling: marked decals take the finished ground under each node, the rest
   Object.defineProperty(marked, '__settle', { value: true, enumerable: false });
   const street = { nodes: [[0, 0, 3, 6], [10, 0, 9, 6]] };
   const groups = [{ class: 'SimGroup', __items: [{ class: 'SimGroup', __items: [marked, street] }] }];
-  const st = settleOntoGround(groups, (x) => 5 + x / 10);
+  const st = settleOntoGround(groups, (x) => 5 + x / 10, { maxFall: Infinity });
   assert.equal(st.decals, 1); assert.equal(st.nodes, 2);
   assert.deepEqual(marked.nodes.map((n) => +n[2].toFixed(3)), [5 + SETTLE_LIFT_M, 6 + SETTLE_LIFT_M].map((v) => +v.toFixed(3)));
   assert.equal(marked.nodes[0][3], 2);                       // (the width kept)
   assert.deepEqual(marked.position, marked.nodes[0].slice(0, 3));
   assert.deepEqual(street.nodes.map((n) => n[2]), [3, 9]);   // (a street's decal: the solver's heights, not touched)
-  assert.ok(Math.abs(st.up - 2.1) < 1e-9 && Math.abs(st.down - 2.9) < 1e-9 && st.over05 === 2);
+  assert.ok(Math.abs(st.up - 2.1) < 1e-9 && Math.abs(st.down - 2.9) < 1e-9 && st.over05 === 2 && st.held === 0);
   assert.ok(!Object.keys(marked).includes('__settle'));      // (never written to the level file)
 });
 
@@ -49,4 +49,13 @@ test('settling: a cycleway and a service road laid before the ground was raised 
 test('settling: a footbridge is not drawn by the path builder, so nothing of it is settled', () => {
   const td = terrain([road('b1', { highway: 'footway', bridge: 'yes', layer: '1' }, [[0.005, 0.002], [0.005, 0.008]])]);
   assert.equal(buildPedestrianStreetDecals(td, SQ, []).decals.length, 0);
+});
+
+test('settling: a node comes up onto raised ground any distance, but down at most SETTLE_MAX_FALL_M', () => {
+  // (Boat Quay, 2026-12-11: the promenade's end at the river taken 16 m down into the river's bed)
+  const quay = { nodes: [[0, 0, 8.6, 2], [2, 0, 8.6, 2], [4, 0, 8.6, 2]] };
+  Object.defineProperty(quay, '__settle', { value: true, enumerable: false });
+  const st = settleOntoGround([quay], (x) => (x < 3 ? 12 : -8));
+  assert.deepEqual(quay.nodes.map((n) => +n[2].toFixed(3)), [12.1, 12.1, 7.6]);
+  assert.equal(st.held, 1);
 });

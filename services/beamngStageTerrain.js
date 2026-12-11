@@ -15,7 +15,7 @@ import { carveLakeBeds, lowerSeabed, planLakes } from './beamngWater.js';
 import { satelliteGroundClasses } from './osmTexture.js';
 import { stepHash, cachedStep, terrainFingerprint } from './stepCache.js';
 import { geoToWorldPoint, terrainGroundAt, terrainDrape } from './terrainLookup.js';
-import { settleOntoGround, SETTLE_LIFT_M } from './settleDecals.js';
+import { settleOntoGround, SETTLE_LIFT_M, SETTLE_MAX_FALL_M } from './settleDecals.js';
 import { lowBoxSquareAt, tunnelReach, galleryRoofHalf } from './beamngTunnels.js';
 import { buildCarriagewayIndex, isOnOtherCarriageway } from './roadMarkingCuts.js';
 import { backdropImageryFetch } from './backdropImagery.js';
@@ -584,7 +584,7 @@ export async function exportThumbnail(ex) {
   // finished ground (services/settleDecals.js). Before a chunk's seam blend, below: that moves them with the ground.
   if (Array.isArray(decalRoads) && decalRoads.length) {
     const st = settleOntoGround(decalRoads, terrainDrape(exportTerrainData, squareSize).drapeAt);
-    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Paths settled onto the finished ground: ${st.decals} decal(s) of footpaths, cycleways, service roads and pedestrian streets (laid on the ground before the terrain steps; bridges, tunnels and flush sidewalk stretches not among them), ${st.nodes} node(s) set ${SETTLE_LIFT_M} m over the ground; ${st.moved} moved by more than 5 cm, ${st.over05} by more than 0.5 m; the most up ${st.up.toFixed(2)} m, down ${st.down.toFixed(2)} m${st.decals ? '' : ' (none to settle)'}.`);
+    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Paths settled onto the finished ground: ${st.decals} decal(s) of footpaths, cycleways, service roads and pedestrian streets (laid on the ground before the terrain steps; bridges, tunnels and flush sidewalk stretches not among them), ${st.nodes} node(s) set ${SETTLE_LIFT_M} m over the ground; ${st.moved} moved by more than 5 cm, ${st.over05} by more than 0.5 m; the most up ${st.up.toFixed(2)} m, down ${st.down.toFixed(2)} m; ${st.held} node(s) over ground that fell more than ${SETTLE_MAX_FALL_M} m away (dug out: a river's bed, a cutting) brought down only that far${st.decals ? '' : ' (none to settle)'}.`);
     const where = (w) => (w ? `${w.name} at (${w.x.toFixed(1)}, ${w.y.toFixed(1)}), ${w.from.toFixed(2)} -> ${w.to.toFixed(2)} m over the terrain's lowest point` : 'none');
     if (st.decals) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Paths settled: the largest rise ${where(st.worstUp)}; the largest fall ${where(st.worstDown)}.`);
   } else {
