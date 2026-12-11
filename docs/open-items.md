@@ -128,12 +128,26 @@ is where each item's full text, numbers and file names now live.
 - **Decision (user, 2026-12-11): scope is (1) grid-able cells and (2) large regions exported in chunks, written
   straight to the zip. No streaming:** the streamed-levels work below is shelved (branch release/streaming kept as
   it is, its session idle). Owed for refs/output/decisions.md (not in the cloud checkout).
-- **Seam steps in a chunked level (found 2026-12-11, being fixed).** Run 6's export_report.md: 194 road ends at one
+- **Seam steps in a chunked level (found 2026-12-11; roads named differently per chunk fixed, path steps open).** Run 6's export_report.md: 194 road ends at one
   place and up to 9.98 m apart in height. Worst: West Coast Highway viaduct (bridge=viaduct, layer=2) at the 6_11 /
   7_11 seam (level x 512, y -17600): 6_11 leaves it at ~13 m, 7_11 lays it flat at 19.5 m. Not seen with chunks
   6_11 and 7_11 alone; reproduced (5.3 m, 7_11 flat at 19.0 m) with cols 6-8 x rows 10-11: the northern chunk's
   hand-on changes 7_11's solve. Repro: generateJob/exportJob from the app's cache with a small footprint (session
   scratchpad repro/). Plot: wch_section.png.
+  - Cause (found with an edge dump of 7_11's graph): before solving, mergeLinearRoadSegments chains consecutive OSM
+    ways into one road that keeps its first member's id, and which member comes first depends on the ways' order in
+    each chunk. 6_11 named the eastbound carriageway 479542556, 7_11 named it 94904691; the seam lookup matched one
+    id, found nothing and 7_11 solved the viaduct alone.
+  - Fix: graph edges and tunnel parts carry every member way id (segWayIds, roadNetwork.js); seamRoadsOut hands them
+    on and seamRoadLookup.at matches on any shared id. Test: tests/chunkSeamRoads.test.mjs ("a road chained from
+    several OSM ways ...").
+  - Checked on the 6-chunk repro (2026-12-11): the viaduct's five 5.3 m steps are gone (both carriageways run
+    straight through x 512); steps over 0.5 m went 20 -> 15, seam joins 921 -> 926. Plot: scratchpad
+    plots/seam_before_after.png.
+  - Still open, another cause: cycleway and gutter steps of 4-7 m at x 512, y -16810 to -16875 (and a 5.8 m gutter
+    at y -14468). These paths are not solved roads: they follow the ground, which climbs 42 -> 52 m on the west
+    side while the east chunk holds them at 57 m. Next: compare the two chunks' ground there (terrain edits vs the
+    seam blend, which moved it by up to 7.2 m).
 - **Shelved (2026-12-11), was next: streamed levels (user, 2026-12-10).** Goal: the whole of Singapore playable (footbridges off) at MapNG quality, streamed; a local companion server is fine. Start autonomously once the export is tuned; research the mod's code, test, and send everything needed to run it on Windows. The whole of Singapore
   at MapNG quality, streamed in game as BeamNG.Earth streams the Earth, from chunks MapNG pre-generates (no live
   server). On a new branch forked from release/enhance-map. First step: a feasibility test on the user's PC (load

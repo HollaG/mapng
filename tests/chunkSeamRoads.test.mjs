@@ -70,3 +70,29 @@ test('trimming solved road stations keeps tunnel pins and held heights in the ne
     assert.equal(strip.heldAt(x, 0, (x + 1792) * 0.05), full.heldAt(x, 0, (x + 1792) * 0.05));
   }
 });
+
+test('a road chained from several OSM ways is pinned across a seam whichever way each chunk named it after', async () => {
+  // (seen 2026-12-11, a viaduct at a seam: the chunk west of it named the chained carriageway after one way, the
+  // chunk east after the next, the lookup found no match and the east chunk solved it 5 m off)
+  const { buildRoadNetwork, mergeLinearRoadSegments, segWayIds } = await import('../services/roadNetwork.js');
+  const tags = { highway: 'trunk', bridge: 'viaduct', layer: '2', oneway: 'yes' };
+  const a = { id: 'A', type: 'road', tags, geometry: [{ lat: 0, lng: 0 }, { lat: 0, lng: 0.001 }] };
+  const b = { id: 'B', type: 'road', tags, geometry: [{ lat: 0, lng: 0.001 }, { lat: 0, lng: 0.002 }] };
+  const chained = (ways) => { const n = buildRoadNetwork(ways); return mergeLinearRoadSegments(n.segments, n.intersections); };
+  const west = chained([a, b]); const east = chained([b, a]);
+  assert.equal(west.length, 1); assert.equal(east.length, 1);
+  assert.notEqual(west[0].sourceFeature.id, east[0].sourceFeature.id);   // the trap: each named after its seed
+  assert.deepEqual([...segWayIds(west[0])].sort(), ['A', 'B']); assert.deepEqual([...segWayIds(east[0])].sort(), ['A', 'B']);
+  // the seam: the west chunk hands its road on under its seed's name; the east chunk's edge carries the other
+  const out = seamRoadsOut(graphOf([{ ...edge(west[0].sourceFeature.id, 0, 50), wayIds: segWayIds(west[0]) }], () => 12), 0);
+  const look = seamRoadLookup([{ roads: out, owns: () => true, dx: 0, dy: 0 }]);
+  const mine = { edges: [{ ...edge(east[0].sourceFeature.id, 0, 50), wayIds: segWayIds(east[0]) }] };
+  const fit = seamRoadPins(mine, look, () => 1, 0);
+  assert.equal(fit.edges, 1); assert.equal(fit.pins.length, 50);
+  for (const [, , z] of fit.pins) assert.equal(z, 12);
+  // a neighbour from before the fix (one id only) still matches the member it named
+  const old = seamRoadLookup([{ roads: out.map(({ wayIds, ...r }) => r), owns: () => true, dx: 0, dy: 0 }]);
+  assert.equal(seamRoadPins(mine, old, () => 1, 0).pins.length, 50);
+  // and a road sharing no way is still not matched
+  assert.equal(look.at(['C'], 10, 0), null);
+});

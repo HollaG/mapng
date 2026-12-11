@@ -4,6 +4,7 @@
 import { levelLatLng } from './mapFrame.js';
 import { geoToWorldPoint } from './terrainLookup.js';
 import { seamHolds } from './chunkSeamRoads.js';
+import { segWayIds } from './roadNetwork.js';
 import { deckHeightAt, resample } from './beamngBridges.js';
 import {
   solveTunnel, chainTunnelParts, absorbBranch, nearestOnTunnel, isBoredTunnelTag, isGalleryTag, tunnelGroundAt,
@@ -56,7 +57,7 @@ export function* solveExportTunnels(drivableRoads, terrainData, squareSize, brid
         xy, segIndex, half: halfOf(seg), gallery: isGalleryTag(tags), grade: seg.rail ? RAIL_GRADE_CEILING[seg.rail] ?? null : null,
         // (OSM's maxheight, metres: a low box's headroom may come down to it)
         maxheight: parseMaxheightM(tags.maxheight),
-        osm: { id: seg.sourceFeature?.id ?? null, name: tags['tunnel:name'] || tags.name || tags.ref || null, highway: seg.highway },
+        osm: { id: seg.sourceFeature?.id ?? null, ids: segWayIds(seg), name: tags['tunnel:name'] || tags.name || tags.ref || null, highway: seg.highway },
       });
     } else {
       others.push({ xy, segIndex, half: halfOf(seg), bridge: bridges?.bySeg.get(segIndex) || null, bridgeRoad: isBridgeRoad(tags) });
@@ -258,7 +259,7 @@ export function* solveExportTunnels(drivableRoads, terrainData, squareSize, brid
     const osm = path.idx.map((i) => parts[i].osm);
     // (a chunk beside finished neighbours: this road's height where they have built it, in the seam's band; a
     // railway's is its formation, RAIL_DEPTH_M under the solved top of rail)
-    const ways = seam?.lookup ? [...new Set(osm.map((o) => o.id).filter((id) => id != null))] : [];
+    const ways = seam?.lookup ? [...new Set(osm.flatMap((o) => o.ids?.length ? o.ids : [o.id]).filter((id) => id != null))] : [];
     const railLift = path.idx.some((i) => drivableRoads[parts[i].segIndex]?.rail) ? RAIL_DEPTH_M : 0;
     const seamSeen = ways.length ? new Map() : null;
     const knownZ = ways.length ? (x, y) => {

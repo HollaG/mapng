@@ -11,7 +11,7 @@
 // original ground under them, in typed arrays: the solve's unknowns live
 // there. Pure geometry and tags; nothing here knows about any place.
 
-import { makeRoadNodeKey } from '../roadNetwork.js';
+import { makeRoadNodeKey, segWayIds } from '../roadNetwork.js';
 import { isOneWayRoad } from '../roadWidth.js';
 import { isBoredTunnelTag } from '../beamngTunnels.js';
 import { fastHypot } from '../fastMath.js';
@@ -195,6 +195,7 @@ export function buildStructureGraph(segments, { project, groundAt = null, halfOf
       id: edges.length,
       seg: segIndex,
       wayId: seg.sourceFeature?.id ?? null,
+      wayIds: segWayIds(seg),   // every OSM way chained into it (matched across chunk seams)
       highway: seg.highway || tags.highway || '',
       surface: tags.surface || '',
       // a railway (services/railways.js): its kind, its class above is 'railway:<kind>'

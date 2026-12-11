@@ -37,7 +37,7 @@ export function seamRoadsOut(graph, minHeight, tunnelKind = () => '') {
     if (e.wayId == null || !z[k] || e.s.length < 2) return;
     const zz = new Float64Array(e.s.length);
     for (let i = 0; i < zz.length; i++) zz[i] = z[k][i] + minHeight;
-    out.push({ wayId: e.wayId, tunnel: tunnelKind(e) || '', rail: !!e.rail, x: Float64Array.from(e.x), y: Float64Array.from(e.y), z: zz });
+    out.push({ wayId: e.wayId, wayIds: e.wayIds?.length ? e.wayIds : undefined, tunnel: tunnelKind(e) || '', rail: !!e.rail, x: Float64Array.from(e.x), y: Float64Array.from(e.y), z: zz });
   });
   return out;
 }
@@ -85,7 +85,7 @@ export function seamRoadLookup(neighbours, reach = SEAM_ROAD_REACH_M, halfSide =
   for (const nb of neighbours) {
     for (const r of nb.roads || []) {
       const before = stations;
-      const road = { base: String(r.wayId).split('~')[0], tunnel: r.tunnel, from: nb.key ?? '', owns: nb.owns || null,
+      const road = { bases: new Set((r.wayIds?.length ? r.wayIds : [r.wayId]).map((id) => String(id).split('~')[0])), tunnel: r.tunnel, from: nb.key ?? '', owns: nb.owns || null,
         z: r.z, x: r.x, y: r.y, dx: nb.dx, dy: nb.dy };
       for (let i = 0; i < road.x.length; i++) {
         const x = road.x[i] + road.dx; const y = road.y[i] + road.dy;
@@ -112,9 +112,13 @@ export function seamRoadLookup(neighbours, reach = SEAM_ROAD_REACH_M, halfSide =
   // was never pinned, each chunk solving it alone (review 2026-11-30). Matched by the id before "~"; the place decides
   // which piece)
   const baseId = (id) => { const s = String(id); const k = s.indexOf('~'); return k < 0 ? s : s.slice(0, k); };
+  // (wayId0: one id, or every OSM way a chained road is made of (segWayIds): the same road can be named after a
+  // different member in each chunk, so it matches when any id is shared)
   const at = (wayId0, x, y) => {
     if (wayId0 == null) return null;
-    const wayId = baseId(wayId0);
+    const ids = (Array.isArray(wayId0) ? wayId0 : [wayId0]).filter((id) => id != null).map(baseId);
+    if (!ids.length) return null;
+    const same = ids.length === 1 ? (road) => road.bases.has(ids[0]) : (road) => ids.some((id) => road.bases.has(id));
     const cx = Math.floor(x / CELL_M); const cy = Math.floor(y / CELL_M);
     // (several finished chunks can hold the same stretch: each saw it, most of them in their margin only. The one
     // that keeps the ground at this point has the say; a copy from another's margin is taken only when the keeper
@@ -123,7 +127,7 @@ export function seamRoadLookup(neighbours, reach = SEAM_ROAD_REACH_M, halfSide =
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
       const l = grid.get(key(cx + dx, cy + dy)); if (!l) continue;
       for (let j = 0; j < l.length; j += 2) {
-        const road = l[j]; if (road.base !== wayId) continue;
+        const road = l[j]; if (!same(road)) continue;
         const i = l[j + 1];
         const keeper = !!road.owns && road.owns(x, y);
         for (const k of [i - 1, i]) {
@@ -166,7 +170,7 @@ export function seamRoadPins(graph, lookup, weightAt, minHeight) {
   graph.edges.forEach((e, k) => {
     if (e.wayId == null) return;
     for (let i = 0; i < e.s.length; i++) {
-      const h = lookup.at(e.wayId, e.x[i], e.y[i]); if (!h) continue;
+      const h = lookup.at(e.wayIds?.length ? e.wayIds : e.wayId, e.x[i], e.y[i]); if (!h) continue;
       if (!seamHolds(h, weightAt(e.x[i], e.y[i]))) continue;
       pins.push([k, i, h.z - minHeight]); edges.add(k);
     }

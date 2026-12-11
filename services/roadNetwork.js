@@ -231,6 +231,20 @@ function continuationKeepsDirection(currentGeometry, nextGeometry, atTail) {
   return (into.x * outOf.x + into.y * outOf.y) > MERGE_REVERSAL_DOT;
 }
 
+/**
+ * Every OSM way a road segment is made of. mergeLinearRoadSegments chains ways into one road that keeps its first
+ * member's sourceFeature, and which member comes first depends on the order the ways arrive in: two chunks of a
+ * chunked level named the same carriageway after different ways (a 5 m step at a seam, 2026-12-11). Whatever
+ * matches a road across chunks matches on any of these.
+ */
+export function segWayIds(seg) {
+  const ids = [];
+  for (const m of seg?.members || [seg]) { const id = m?.sourceFeature?.id; if (id != null && !ids.includes(id)) ids.push(id); }
+  const own = seg?.sourceFeature?.id;
+  if (own != null && !ids.includes(own)) ids.unshift(own);
+  return ids;
+}
+
 export function mergeLinearRoadSegments(segments = [], intersections = new Map(), options = {}) {
   if (!Array.isArray(segments) || segments.length === 0) return [];
 
