@@ -14,7 +14,8 @@ import { garageExtras } from './beamngBuildings.js';
 import { carveLakeBeds, lowerSeabed, planLakes } from './beamngWater.js';
 import { satelliteGroundClasses } from './osmTexture.js';
 import { stepHash, cachedStep, terrainFingerprint } from './stepCache.js';
-import { geoToWorldPoint, terrainGroundAt } from './terrainLookup.js';
+import { geoToWorldPoint, terrainGroundAt, terrainDrape } from './terrainLookup.js';
+import { settleOntoGround, SETTLE_LIFT_M } from './settleDecals.js';
 import { lowBoxSquareAt, tunnelReach, galleryRoofHalf } from './beamngTunnels.js';
 import { buildCarriagewayIndex, isOnOtherCarriageway } from './roadMarkingCuts.js';
 import { backdropImageryFetch } from './backdropImagery.js';
@@ -579,6 +580,16 @@ export async function exportThumbnail(ex) {
     const N = exportTerrainData.width;
     return (i, j) => { const px = i + 0.5; const py = N - j - 0.5; const inCore = px >= chunkCore[0] && px < chunkCore[2] && py >= chunkCore[1] && py < chunkCore[3]; return inCore && (!keep || keep(i, j)); };
   };
+  // the paths, cycleways and service roads the path builder laid on the ground before the terrain steps: onto the
+  // finished ground (services/settleDecals.js). Before a chunk's seam blend, below: that moves them with the ground.
+  if (Array.isArray(decalRoads) && decalRoads.length) {
+    const st = settleOntoGround(decalRoads, terrainDrape(exportTerrainData, squareSize).drapeAt);
+    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Paths settled onto the finished ground: ${st.decals} decal(s) of footpaths, cycleways, service roads and pedestrian streets (laid on the ground before the terrain steps; bridges, tunnels and flush sidewalk stretches not among them), ${st.nodes} node(s) set ${SETTLE_LIFT_M} m over the ground; ${st.moved} moved by more than 5 cm, ${st.over05} by more than 0.5 m; the most up ${st.up.toFixed(2)} m, down ${st.down.toFixed(2)} m${st.decals ? '' : ' (none to settle)'}.`);
+    const where = (w) => (w ? `${w.name} at (${w.x.toFixed(1)}, ${w.y.toFixed(1)}), ${w.from.toFixed(2)} -> ${w.to.toFixed(2)} m over the terrain's lowest point` : 'none');
+    if (st.decals) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Paths settled: the largest rise ${where(st.worstUp)}; the largest fall ${where(st.worstDown)}.`);
+  } else {
+    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Paths settled onto the finished ground: no decal roads in this export, nothing to settle.`);
+  }
   // a chunk: its ground blended toward its finished neighbours along their shared edges, so the ground models meet
   // exactly; dz kept for what stands on that ground (roads, objects, trees: toNDJSON and the forest)
   if (seamBlend?.target && seamBlend?.weight && exportTerrainData.heightMap.length === seamBlend.target.length) {

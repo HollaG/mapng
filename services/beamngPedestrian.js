@@ -93,6 +93,11 @@ const SIDEWALK_STRIP_GAP_M = 0.15;           // from the lanes' edge: where the 
 export function buildPedestrianStreetDecals(terrainData, squareSize, carriageways = [], { raisedFootways = false, sidewalkStrips = false } = {}) {
   const decals = [];
   const ways = [];
+  // (laid on the ground as it is now: settled onto the finished ground once every terrain step is done
+  // (settleOntoGround, beamngStageTerrain.js). The structure solver grades service roads and shapes the ground round
+  // them after this: on a steep slope the ground ended 1-9 m over the paths and service roads laid here, Kent Ridge,
+  // 2026-12-11)
+  const settles = (decal) => { Object.defineProperty(decal, '__settle', { value: true, enumerable: false }); return decal; };
   const footpaths = [];
   const sidewalkWays = [];
   const perStreet = new Map();
@@ -268,7 +273,7 @@ export function buildPedestrianStreetDecals(terrainData, squareSize, carriageway
         if (nav) {
           if (!(nav.drivability > 0)) nav.drivability = 0.6;
           nav.name = sanitizeBeamNGObjectName(`dr_${street}_nav${(perStreet.get(street) || 0) + 1}`);
-          decals.push({ decal: nav, street }); serviceNavCount++;
+          decals.push({ decal: settles(nav), street }); serviceNavCount++;
         }
       }
       if (service && world.length >= 2) {
@@ -372,7 +377,8 @@ export function buildPedestrianStreetDecals(terrainData, squareSize, carriageway
         });
         if (!decal) return;
         decal.name = sanitizeBeamNGObjectName(`dr_${street}_p${n}_b${k + 1}`);
-        decals.push({ decal, street });
+        // (a flush stretch is on the road's plane, at the road's height: left as laid)
+        decals.push({ decal: joinSide ? decal : settles(decal), street });
       });
       if (tags.highway === 'pedestrian' && !footpath && !service) {
         const reach = wallReach(nodes, fullWidth / 2, wallsOf());
@@ -388,7 +394,7 @@ export function buildPedestrianStreetDecals(terrainData, squareSize, carriageway
           });
           if (!decal) return;
           decal.name = sanitizeBeamNGObjectName(`dr_${street}_p${n}_fill${b + 1}`);
-          decals.push({ decal, street });
+          decals.push({ decal: settles(decal), street });
           fillBandCount++;
           for (let k = 0; k + 1 < band.nodes.length; k++) {
             fillArea += ((band.length[k] + band.length[k + 1]) / 2) * fastHypot(band.nodes[k + 1][0] - band.nodes[k][0], band.nodes[k + 1][1] - band.nodes[k][1]);
