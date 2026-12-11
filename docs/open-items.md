@@ -1,6 +1,6 @@
 # MapNG open items
 
-Last reviewed: 2026-12-10 (streaming entry; dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
+Last reviewed: 2026-12-11 (streaming: smaller models; dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
 
 The short "now" board: current work, what waits on someone, and checks owed on shipped work. The other tracking
 files: `refs/output/backlog.md` holds everything wanted later, by area; `refs/output/releases.md` what shipped;
@@ -185,8 +185,11 @@ is where each item's full text, numbers and file names now live.
   - Waiting on the user: a drive with stream.5 / the patched sample, sending the `mapngStreamer` hitch and `last 10 s`
     lines, with and without traffic. Fallback if streaming stays choppy: the load-all export of a part of Singapore
     (README section 5; checked here on Holland Village, 429.8 MB, 0 lint errors).
-  - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes, and smaller building cells (ours average
-    3.4 MB of XML a cell, the largest 38.7 MB; BeamNG.Earth's are 5-13 k triangles a 256 m tile, binary).; mark the
+  - Done 2026-12-11 (cloud): a streamed chunk's ground, building and sidewalk models cut to a quarter of the area
+    (128 squares / 128 m); on 16 km of central Singapore the largest ground model fell from 165 k to 46 k triangles,
+    none over 50 k (design.md section 12, img/model-sizes-sg16km.png). Not yet driven in the game.
+  - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
+    154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
     do (engine-probes.md P1: it re-clips by itself, no object raycasts); the game's "bindless ... cbv array exhausted
     (8192 slots)" warnings with ~11 k streamed objects (cost unknown: watch the hitch lines' Render phase).

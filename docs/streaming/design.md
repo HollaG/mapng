@@ -297,8 +297,23 @@ What BeamNG.Earth found costs the engine's own time, unseen by a Lua budget, and
 - **`.dae` parsing**: a runtime `.dae` is parsed on the main thread, 415 ms for 131 k triangles (ARCHITECTURE.md
   probes); BeamNG.Earth writes binary `.cdae` and keeps meshes to 5-13 k triangles per 256 m building tile. Ours are
   `.dae` XML: buildings 3.4 MB on average per cell, the largest 38.7 MB; ground tiles 2.5 MB. The game converts each
-  to a `.cdae` cache on first use ("Importing COLLADA"), so a first visit pays. Not changed yet: writing `.cdae` or
-  smaller building cells is export work (backlog).
+  to a `.cdae` cache on first use ("Importing COLLADA"), so a first visit pays. Not changed yet: writing `.cdae`
+  (backlog).
+- **Smaller models in a streamed level (2026-12-11):** a streamed chunk now cuts its ground models to 128 squares
+  (`STREAM_GROUND_TILE`) and its buildings and sidewalks to 128 m tiles (`STREAM_MODEL_TILE_M`), a quarter of the
+  area; a level loaded whole is unchanged. Measured on 16 km of central Singapore at 2 m/px (8192 px, 25 chunks),
+  triangles per model, before -> after (img/model-sizes-sg16km.png, scripts/streaming/plotModelSizes.py):
+
+  | Kind | Models | Median | 99th pct | Largest | Over 100 k |
+  |---|---|---|---|---|---|
+  | Ground | 1,369 -> 4,096 | 64.5 k -> 28.4 k | 159 k -> 42.7 k | 165 k -> 45.5 k | 407 -> 0 |
+  | Buildings | 4,426 -> 11,506 | 11.0 k -> 4.1 k | 100 k -> 46.9 k | 322 k -> 161 k | 45 -> 8 |
+  | Sidewalks | 2,417 -> 8,290 | 13.8 k -> 3.6 k | 48.5 k -> 19.0 k | 94 k -> 44.7 k | 0 -> 0 |
+
+  At ~3.2 ms per 1,000 triangles the worst ground model's first show falls from ~520 ms to ~145 ms. Total triangles
+  are the same; the export took 66.6 min instead of 63, peak memory 11.6 GB instead of 10.6, zip 4.31 GB instead
+  of 4.24. Still large: the 8 building tiles over 100 k (single big buildings or dense blocks; a tile cannot split a
+  building) and a few bridges and tracks (largest 154 k and 127 k), not tiled yet. Not yet checked in the game.
 - **BeamNG.Earth is not hitch-free either**: its own validation notes a 993 ms worst frame the Lua timings did not
   explain (STABILITY_VALIDATION.md:60-61) and "Lua / Ticking hitches at 100 mph" (ROADMAP.md:112); traffic is off by
   default there (settings / navgraph.lua:1075).
