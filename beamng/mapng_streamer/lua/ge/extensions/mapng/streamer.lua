@@ -24,7 +24,7 @@
 --  * Rebase (off by default): translation only, vehicles by setClusterPosRelRot (rebase.lua:99-110).
 --
 -- Console: mapng_streamer.status(), mapng_streamer.set('budgetMs', 3), mapng_streamer.setRadius('building', 1200),
---          mapng_streamer.showBlock(true), mapng_streamer.reload()
+--          mapng_streamer.showBlock(true)
 
 local M = {}
 
@@ -1258,7 +1258,14 @@ function M.setRadius(kind, load, collide)
   return M.radii[kind]
 end
 function M.showBlock(on) return M.set('hideBlock', not on) end
-function M.reload() local n = S and S.levelName; if n then S = nil; start(n) end end
+-- Not in place: starting again over the live stream left every streamed object, road and Forest in the scene and
+-- made a second full set beside them (user's game, 2026-12-12: the frame rate fell sharply). Settings that need a
+-- fresh start go in levels/<name>/stream/settings.json (a copy in the user folder overrides the level's), then the
+-- level is loaded again.
+function M.reload()
+  print('mapng_streamer.reload: not available in a running level (it doubled every streamed object). Put the settings in levels/<level>/stream/settings.json in your BeamNG user folder, then load the level again.')
+  return false
+end
 -- (tests)
 M._core = core
 function M._state() return S end

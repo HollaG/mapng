@@ -76,8 +76,10 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
 6. **Memory.** In the Task Manager: BeamNG.drive's memory after loading, and after 10 minutes of driving. It should
    level off, not keep climbing.
 7. **Roads switch** (only if test 1 showed road problems): in the console
-   `mapng_streamer.set('roadsOverObjects', false)`, `mapng_streamer.set('groundDecalType', 'None')`,
-   `mapng_streamer.reload()`, and look again. Note which looks right.
+   put `{ "cfg": { "roadsOverObjects": false, "groundDecalType": "None" } }` in
+   `levels/<name>/stream/settings.json` in your BeamNG user folder (beside `mods`), load the level again, and look
+   again. Note which looks right. (`mapng_streamer.reload()` is off: in a running level it doubled every streamed
+   object.)
 8. **Grass** (GroundCover on the hidden ground, as BeamNG.Earth): a fifth of the export's count by default (at full
    count it froze the game ~800 ms every second while driving). `mapng_streamer.set('grassShare', 0)` removes it,
    `0.5` or `1` brings more back: note the stutter at each.
