@@ -195,6 +195,14 @@ is where each item's full text, numbers and file names now live.
     right next to an "Importing COLLADA" line (first-visit .dae to .cdae conversion), some with neither (grass is
     the suspect: the prototype's grass froze ~800 ms a second). Asked the user for three one-change runs: the same
     road twice, grassShare 0, forestItemsPerFrame 5000.
+  - User's tests 2026-12-12: second pass smooth until new road; grassShare 0 no change; forestItemsPerFrame 5000 removed
+    14,445 trees with a 49 ms worst frame (forest ruled out). A building .dae import inside the streamer's step took
+    under 170 ms, so the import alone is not the 1-2 s. Lead (BeamNG.Earth server/cdae.py:532-583, measured on
+    Windows): the engine builds each collision mesh in time ~quadratic in its triangles (51.2k tris 3.8 s; as 16
+    meshes 0.09 s) and degenerates on axis-aligned grids (32k 1.1-1.4 s; jittered 1 mm: 11 ms). Our building and
+    sidewalk tiles carry one Colmesh of all their triangles (ground has none in a streamed level). Asked the user to
+    drive with building/sidewalk collision off (setRadius collide false) to confirm; fix if so: collision in small
+    meshes, moved off the lattice by 1 mm.
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
