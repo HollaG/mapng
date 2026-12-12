@@ -75,11 +75,10 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
    camera (float precision; for Singapore it matters past ~16 km).
 6. **Memory.** In the Task Manager: BeamNG.drive's memory after loading, and after 10 minutes of driving. It should
    level off, not keep climbing.
-7. **Roads switch** (only if test 1 showed road problems): in the console
-   put `{ "cfg": { "roadsOverObjects": false, "groundDecalType": "None" } }` in
-   `levels/<name>/stream/settings.json` in your BeamNG user folder (beside `mods`), load the level again, and look
-   again. Note which looks right. (`mapng_streamer.reload()` is off: in a running level it doubled every streamed
-   object.)
+7. **Roads switch** (only if test 1 showed road problems): a test build with roads laid on the hidden ground
+   instead of over the models comes as its own export. Don't put a `settings.json` in your BeamNG user folder for it:
+   with `roadsOverObjects` off and `groundDecalType` None, the level stuck on its loading screen (user's game,
+   2026-12-12). (`mapng_streamer.reload()` is off: in a running level it doubled every streamed object.)
 8. **Grass** (GroundCover on the hidden ground, as BeamNG.Earth): a fifth of the export's count by default (at full
    count it froze the game ~800 ms every second while driving). `mapng_streamer.set('grassShare', 0)` removes it,
    `0.5` or `1` brings more back: note the stutter at each.
@@ -90,8 +89,8 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
 
 To see the hidden physics ground: `mapng_streamer.showBlock(true)` (and `false` to hide it again).
 Radii: `mapng_streamer.setRadius('ground', 2000)`, `('building', 1200)`, `('forest', 600)`.
-Settings can also go in the level, as `levels/<name>/stream/settings.json`:
-`{ "cfg": { "budgetMs": 3 }, "radii": { "ground": { "load": 2000 } } }`.
+Settings can also go in the level, as `levels/<name>/stream/settings.json` (radii and budgets only; the road switches
+belong to the export): `{ "cfg": { "budgetMs": 3 }, "radii": { "ground": { "load": 2000 } } }`.
 
 ## 4. Then Singapore
 

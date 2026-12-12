@@ -1259,11 +1259,11 @@ function M.setRadius(kind, load, collide)
 end
 function M.showBlock(on) return M.set('hideBlock', not on) end
 -- Not in place: starting again over the live stream left every streamed object, road and Forest in the scene and
--- made a second full set beside them (user's game, 2026-12-12: the frame rate fell sharply). Settings that need a
--- fresh start go in levels/<name>/stream/settings.json (a copy in the user folder overrides the level's), then the
--- level is loaded again.
+-- made a second full set beside them (user's game, 2026-12-12: the frame rate fell sharply). Radii and budgets that
+-- need a fresh start go in the level's stream/settings.json, then the level is loaded again; the road switches
+-- (roadsOverObjects, groundDecalType) belong to the export (set from the user folder, they stuck the loading screen).
 function M.reload()
-  print('mapng_streamer.reload: not available in a running level (it doubled every streamed object). Put the settings in levels/<level>/stream/settings.json in your BeamNG user folder, then load the level again.')
+  print('mapng_streamer.reload: not available in a running level (it doubled every streamed object). Load the level again to apply settings.')
   return false
 end
 -- (tests)
