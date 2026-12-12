@@ -188,6 +188,13 @@ is where each item's full text, numbers and file names now live.
   - Done 2026-12-11 (cloud): a streamed chunk's ground, building and sidewalk models cut to a quarter of the area
     (128 squares / 128 m); on 16 km of central Singapore the largest ground model fell from 165 k to 46 k triangles,
     none over 50 k (design.md section 12, img/model-sizes-sg16km.png). Not yet driven in the game.
+  - In game 2026-12-12 (user, 0.3.11-stream.1, 16 km streamed, Kaki Bukit): loads in under 10 min, still freezes
+    0.5-1.9 s about every second while moving at 20-50 km/h, none parked. Streamer Lua stays under 170 ms; frames
+    that make a ground or building model cost only 100-160 ms. The long ones: (a) every frame removing 250 forest
+    items (1-1.9 s each, 6,500 items in 10 s); (b) "nothing" frames about 1 s apart at steady speed, most of them
+    right next to an "Importing COLLADA" line (first-visit .dae to .cdae conversion), some with neither (grass is
+    the suspect: the prototype's grass froze ~800 ms a second). Asked the user for three one-change runs: the same
+    road twice, grassShare 0, forestItemsPerFrame 5000.
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
