@@ -192,3 +192,41 @@ test('staged roads: offsets into the staged geometry past 4 GiB are kept whole (
   const lines = out.get('items.level.json').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((o) => [o.name, o.nodes[0][0], o.nodes.at(-1)[0]]).sort(), [['a_c0_0', 0, 20], ['stray_c0_0', 50, 60]]);
 });
+
+test('streamed scene: folders left empty by the stream are dropped, folders that hold something stay', async () => {
+  const { liveGroups } = await import('../services/chunkSceneStaging.js');
+  const root = 'levels/l/main/items.level.json';
+  const mg = 'levels/l/main/MissionGroup/items.level.json';
+  const files = new Map([
+    [root, { groups: new Set(['MissionGroup']), solid: 0 }],
+    [mg, { groups: new Set(['level_objects', 'Decal_Roads', 'tunnels']), solid: 0 }],
+    ['levels/l/main/MissionGroup/level_objects/items.level.json', { groups: new Set(), solid: 3 }],
+    ['levels/l/main/MissionGroup/Decal_Roads/items.level.json', { groups: new Set(['road_1', 'road_2']), solid: 0 }],
+    ['levels/l/main/MissionGroup/Decal_Roads/road_1/items.level.json', { groups: new Set(), solid: 0 }],
+    ['levels/l/main/MissionGroup/tunnels/items.level.json', { groups: new Set(['t1']), solid: 0 }],
+  ]);
+  const { liveFiles, deadGroups, dropped } = liveGroups(files);
+  assert.deepEqual([...liveFiles].sort(), [mg, 'levels/l/main/MissionGroup/level_objects/items.level.json', root].sort());
+  assert.ok(deadGroups.has(`${mg}\nDecal_Roads`) && deadGroups.has(`${mg}\ntunnels`) && !deadGroups.has(`${mg}\nlevel_objects`));
+  assert.equal(dropped, 5);   // Decal_Roads, road_1, road_2, tunnels, t1
+});
+
+test('streamed scene: writeScene drops the empty folders and still sends their roads to the stream', async (t) => {
+  const { createChunkSceneStaging } = await import('../services/chunkSceneStaging.js');
+  const { scratch } = staging(t);
+  const out = new Map();
+  const staged = createChunkSceneStaging(scratch, async (p, parts) => { let s = ''; for await (const x of parts) s += x; out.set(p, s); });
+  const mg = 'levels/l/main/MissionGroup/items.level.json';
+  staged.addItems('levels/l/main/items.level.json', [{ class: 'SimGroup', name: 'MissionGroup' }], true);
+  staged.addItems(mg, [{ class: 'SimGroup', name: 'sky' }, { class: 'SimGroup', name: 'roads' }], true);
+  staged.addItems('levels/l/main/MissionGroup/sky/items.level.json', [{ class: 'ScatterSky', name: 'sun' }], true);
+  staged.addItems('levels/l/main/MissionGroup/roads/items.level.json', [{ class: 'DecalRoad', name: 'r_c0_0', material: 'm', nodes: [[0, 0, 0, 5], [9, 0, 0, 5]] }], true);
+  staged.roads();
+  const diverted = [];
+  const dropped = await staged.writeScene('l', new Set(), (o) => diverted.push(o.name));
+  assert.equal(dropped, 1);
+  assert.deepEqual(diverted, ['r_c0_0']);
+  assert.ok(!out.has('levels/l/main/MissionGroup/roads/items.level.json'));
+  assert.deepEqual(out.get(mg).split('\n').filter(Boolean).map((l) => JSON.parse(l).name), ['sky']);
+  assert.ok(out.has('levels/l/main/MissionGroup/sky/items.level.json'));
+});

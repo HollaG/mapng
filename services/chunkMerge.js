@@ -10,7 +10,7 @@
 // - ground materials renamed per chunk (each shows its own base texture).
 // Heights along the seams are evened before this, in each chunk's export (plan: "seam heights").
 
-import { createChunkSceneStaging } from './chunkSceneStaging.js';
+import { createChunkSceneStaging, liveGroups } from './chunkSceneStaging.js';
 import { PACK_LEVEL_DIR } from './buildingTexturePack.js';
 import { createStreamPackager } from './streamPackage.js';
 import { STREAMER_FILES, STREAMER_VERSION } from './streamerModFiles.generated.js';
@@ -455,9 +455,27 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
         }, null, 2));
         log(`stream: the level's TerrainBlock is the physics block over the spawn (${packager.blockPx} x ${packager.blockPx} samples at ${stream.mpp} m, maxHeight ${blk.enc.maxHeight} m, at ${blk.position.map((v) => v.toFixed(1)).join(', ')}); the streamer moves it with the car`);
       }
-      if (staged) await staged.writeScene(levelName, removed, packager ? (o) => packager.addObject(o) : null);
+      let emptyGroups = 0;
+      if (staged) emptyGroups = await staged.writeScene(levelName, removed, packager ? (o) => packager.addObject(o) : null);
       else for (const r of roads) { const list = gathered.get(r.path); list[r.i] = removed.has(r.o) ? null : (packager ? (packager.addObject(r.o), null) : JSON.stringify(r.o)); }
       for (const [path, lines] of gathered) if (path !== 'decals') gathered.set(path, lines.filter((l) => l !== null));
+      // (streamed: the folders left empty once their roads and objects went to the stream are dropped, liveGroups)
+      if (packager && !staged) {
+        const files = new Map();
+        for (const [path, lines] of gathered) {
+          if (!path.endsWith('items.level.json')) continue;
+          const f = { groups: new Set(), solid: 0 };
+          for (const l of lines) { const o = JSON.parse(l); if (o.class === 'SimGroup') { if (typeof o.name === 'string') f.groups.add(o.name); } else f.solid++; }
+          files.set(path, f);
+        }
+        const { liveFiles, deadGroups, dropped } = liveGroups(files);
+        for (const path of files.keys()) {
+          if (!liveFiles.has(path)) { gathered.delete(path); continue; }
+          gathered.set(path, gathered.get(path).filter((l) => !(l.includes('"SimGroup"') && deadGroups.has(`${path}\n${JSON.parse(l).name}`))));
+        }
+        emptyGroups = dropped;
+      }
+      if (packager) log(`stream: ${emptyGroups ? `${emptyGroups} folder(s) left empty by the stream dropped from the scene (a 16 km level kept 68,078, and its load waited 337 s for the game's road map)` : 'no folder was left empty by the stream'}`);
       log(`roads: ${roads.length} road piece(s) looked at${staged ? ` (those with an end at another chunk's road end, of ${staged.roadCount()} in all; the rest written as built)` : ''}; ${joins} pair(s) cut at a seam joined back into one road${ambiguous ? `; ${ambiguous} end(s) left as built, where more than two pieces meet (a junction on a seam)` : ''}; ${stepped ? `${stepped} pair(s) of ends at one place and NOT at one height (over 0.5 m, the worst ${worstStep.toFixed(2)} m): a step in the road at a seam` : 'no two ends at one place stand at different heights'}`);
       for (const st of steps.slice(0, 12)) log(`roads: step of ${st.dz.toFixed(2)} m at (${st.x.toFixed(0)}, ${st.y.toFixed(0)}) between ${st.a} and ${st.b}`);
       if (steps.length > 12) log(`roads: ... and ${steps.length - 12} more step(s)`);

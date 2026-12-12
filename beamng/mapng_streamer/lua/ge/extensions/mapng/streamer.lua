@@ -520,7 +520,9 @@ end
 local rebuildGrass     -- (defined with the grass below; start calls it)
 local function start(levelName)
   gcpace.reset()        -- (the level's load ran full collections of its own: estimate afresh, as BeamNG.Earth core.lua:3673)
+  local t0 = now()
   local man = loadManifest(levelName)
+  local tManifest = now() - t0
   if not man then S = nil; return end
   local fr = core.frame(man)
   S = {
@@ -575,12 +577,17 @@ local function start(levelName)
   else
     log_('W', 'no TerrainBlock in the level: the ground has no collision')
   end
+  local tGrass = now()
   if M.cfg.grassShare ~= 1 then rebuildGrass() end
+  tGrass = now() - tGrass
+  local tWarm = now()
   do
     local okW, nW = pcall(warmForestTypes)
     if okW then S.stats.warmedTypes = nW; if nW > 0 then log_('I', 'forest item types loaded under the loading screen: ' .. nW) end
     else log_('W', 'forest warm-up: ' .. tostring(nW)) end
   end
+  tWarm = now() - tWarm
+  log_('I', string.format('start took %.2f s: manifest %.2f s, grass %.2f s, forest warm-up %.2f s', now() - t0, tManifest, tGrass, tWarm))
   log_('I', string.format('streamed level %s: %d ground cells, %d object cells, block %d samples at %.2f m', levelName,
     #(man.ground.cells or {}), (function() local n = 0; for _ in pairs(man.objects.cells) do n = n + 1 end; return n end)(), fr.blockPx, fr.mpp))
 end
@@ -872,7 +879,12 @@ local heldTraffic = nil   -- { opts = freeroam's options table, v = their values
 local function holdTraffic()
   local fr = rawget(_G, 'freeroam_freeroam')
   local o = fr and fr.spawningOptionsHelper
-  if type(o) ~= 'table' then return end
+  if type(o) ~= 'table' then
+    -- (the game's traffic then spawns at level start over a level with no roads yet: 400 s of the loading screen in
+    -- game 0.40.6, 2026-12-12, where the level setup moved to freeroam_freeroamConfigurator)
+    log_('W', 'traffic not held: freeroam_freeroam.spawningOptionsHelper not found (' .. (fr and 'freeroam loaded' or 'no freeroam_freeroam') .. '); turn traffic off before loading a streamed level')
+    return
+  end
   if heldTraffic and heldTraffic.opts == o then return end      -- (level start runs twice: navgraph.lua:1091)
   heldTraffic = { opts = o, v = { o.trafficMode, o.trafficParked, o.trafficPolice },
     choice = { traffic = o.trafficMode == 'enabled', police = o.trafficPolice == 'enabled', amount = tonumber(o.trafficAmount) or -1 } }
@@ -1099,6 +1111,14 @@ end
 local function noteFrame(dtReal)
   local prev = S.fw
   S.fw = newFrameWork()
+  -- (the level's first frame: the timer last ran in the level before, and measured the gap between the two, in game
+  -- 2026-12-12 a "386 s hitch")
+  if not S.framesBegun then
+    S.framesBegun = true
+    if frameTimer then frameTimer:stopAndReset() end
+    log_('I', string.format('first frame %.1f s after the streamer started (the loading screen held it)', now() - S.started))
+    if frameTimer ~= nil then return end
+  end
   if frameTimer == nil then
     local hp = rawget(_G, 'hptimer')
     local ok, t = false, nil

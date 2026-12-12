@@ -1,4 +1,34 @@
 // Scene records that span chunks are staged until their level-wide files can be written.
+
+/** A group's folder: the items file of SimGroup `name` listed in `path` (the game's level format: a folder per group). */
+export const childItemsPath = (path, name) => path.replace(/items\.level\.json$/, `${name}/items.level.json`);
+
+/**
+ * The scene files and group lines a streamed level keeps: those with something in them. files: Map path -> { groups:
+ * Set of SimGroup names listed there, solid: how many other objects stay there (roads and everything streamed not
+ * counted) }. A group lives when its folder holds something or a living group; a file is written when it does. Returns
+ * { liveFiles: Set of paths, deadGroups: Set of `${path}\n${name}`, dropped }. (A streamed 16 km level kept 68,078 empty
+ * folders, and each load waited 337 s for the game's road map: in game 2026-12-12.)
+ */
+export function liveGroups(files) {
+  const memo = new Map();
+  const live = (path) => {
+    if (memo.has(path)) return memo.get(path);
+    memo.set(path, false);           // (a cycle is dead, not endless)
+    const f = files.get(path);
+    let alive = !!f && f.solid > 0;
+    if (f) for (const g of f.groups) if (live(childItemsPath(path, g))) alive = true;
+    memo.set(path, alive);
+    return alive;
+  };
+  const liveFiles = new Set(); const deadGroups = new Set(); let dropped = 0;
+  for (const path of files.keys()) if (live(path)) liveFiles.add(path);
+  for (const [path, f] of files) {
+    for (const g of f.groups) if (!live(childItemsPath(path, g))) { deadGroups.add(`${path}\n${g}`); dropped++; }
+  }
+  return { liveFiles, deadGroups, dropped };
+}
+
 export function createChunkSceneStaging(scratch, putStream) {
   const items = new Map();
   const decals = new Map();
@@ -45,11 +75,13 @@ export function createChunkSceneStaging(scratch, putStream) {
   function addItems(path, objects, dedupe) {
     let entry = items.get(path);
     if (!entry) {
-      entry = { groups: new Set() };
+      entry = { groups: new Set(), names: new Set(), solid: 0 };
       items.set(path, entry);
     }
     function* lines() {
       for (const o of objects) {
+        if (o.class === 'SimGroup') { if (typeof o.name === 'string') entry.names.add(o.name); }
+        else if (o.class !== 'DecalRoad') entry.solid++;
         if (dedupe && o.class === 'SimGroup' && typeof o.name === 'string') {
           if (entry.groups.has(o.name)) { droppedGroups++; continue; }
           entry.groups.add(o.name);
@@ -195,11 +227,21 @@ export function createChunkSceneStaging(scratch, putStream) {
     roads,
     roadGeometry,
     // (divertRoad(object): a streamed level's roads go to its stream package, services/streamPackage.js, not the scene)
+    // (a streamed level, divertRoad given: the groups left empty once every road and object went to the stream are
+    // dropped, liveGroups; returns how many)
     async writeScene(levelName, removed, divertRoad = null) {
+      const prune = divertRoad ? liveGroups(new Map([...items].map(([p, e]) => [p, { groups: e.names, solid: e.solid }]))) : null;
       async function* lines(path) {
         for await (const line of scratch.lines(path)) {
-          if (!line.startsWith('@')) yield line + '\n';
-          else {
+          if (!line.startsWith('@')) {
+            if (prune && line.includes('"SimGroup"')) {
+              const o = JSON.parse(line);
+              if (o.class === 'SimGroup' && prune.deadGroups.has(`${path}\n${o.name}`)) continue;
+            }
+            yield line + '\n';
+            continue;
+          }
+          {
             const i = Number(line.slice(1)); const road = records?.get(i);
             const text = !road ? scratch.read(refOf(i)) : removed.has(road.o) ? null : scratch.read(road.ref);
             if (text === null) continue;
@@ -209,7 +251,10 @@ export function createChunkSceneStaging(scratch, putStream) {
         }
       }
       for (const path of items.keys()) {
-        await putStream(path, lines(path));
+        if (prune && !prune.liveFiles.has(path)) {
+          // (its roads still go to the stream)
+          for await (const _ of lines(path)) { /* nothing stays */ }
+        } else await putStream(path, lines(path));
         scratch.remove(path);
       }
       scratch.remove('road geometry');
@@ -217,6 +262,7 @@ export function createChunkSceneStaging(scratch, putStream) {
         await putStream(`levels/${levelName}/main.decals.json`, decalParts());
         for (const key of decals.values()) scratch.remove(key);
       }
+      return prune ? prune.dropped : 0;
     },
   };
 }

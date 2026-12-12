@@ -209,7 +209,16 @@ is where each item's full text, numbers and file names now live.
     models' and other shapes' collision meshes), so adding or removing a shape under the roads may make the engine
     re-clip them. Asked for a drive with roadsOverObjects false + groundDecalType None + reload (roads on the hidden
     TerrainBlock, as BeamNG.Earth), and for Engine.Debug.getLastPerformanceMetrics (the hitch line shows no engine
-    split on the user's game).
+    split on the user's game). The settings.json route for that test stuck the load (user folder files merge into
+    the level); the road switch is to come as its own export instead.
+  - Load time (user, 2026-12-12, kaki_bukit 16 km): 7 min on the loading screen. The level itself loads in 10 s; the
+    rest was the game's navgraph build ("Waiting for navgraph" 705 s -> "Navgraph loaded" 1042 s), and with traffic
+    on, traffic waited for it in the player step (401 s). Lead: the 68,078 empty SimGroups the stream leaves behind
+    (holland sample: 1,717, loads at once). Done in code: a streamed level drops the folders left empty
+    (chunkSceneStaging liveGroups), the streamer logs its start steps and first frame, the frame timer no longer
+    carries over between levels, and says when traffic cannot be held. Open: the traffic hold on 0.40
+    (freeroam_freeroam.spawningOptionsHelper is gone; the setup moved to freeroam_freeroamConfigurator: needs the
+    game's Lua); the user's re-export and load to confirm.
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
