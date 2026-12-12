@@ -203,6 +203,13 @@ is where each item's full text, numbers and file names now live.
     sidewalk tiles carry one Colmesh of all their triangles (ground has none in a streamed level). Asked the user to
     drive with building/sidewalk collision off (setRadius collide false) to confirm; fix if so: collision in small
     meshes, moved off the lattice by 1 mm.
+  - Collision test (user, 2026-12-12: building and sidewalk collide off): no change, so collision is not it. New in
+    that log: near-standstill (2-4 km/h) frames of 0.5-1 s after deleting a single object ("deleted 1"), and the long
+    frames after "made DecalRoad N". Lead: every streamed DecalRoad is overObjects (it raycasts down onto the ground
+    models' and other shapes' collision meshes), so adding or removing a shape under the roads may make the engine
+    re-clip them. Asked for a drive with roadsOverObjects false + groundDecalType None + reload (roads on the hidden
+    TerrainBlock, as BeamNG.Earth), and for Engine.Debug.getLastPerformanceMetrics (the hitch line shows no engine
+    split on the user's game).
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
