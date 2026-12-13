@@ -226,7 +226,7 @@ car.x, car.y = pts[1][1], pts[1][2]
 
 local fails = {}
 local function fail(m) fails[#fails + 1] = m; io.stderr:write('FAIL ' .. m .. '\n') end
-local maxLive, frames = 0, 0
+local maxLive, frames, maxTouched = 0, 0, 0
 local function liveObjects() local n = 0; for _, o in pairs(objects) do if o.class ~= 'SimGroup' and o.class ~= 'Forest' and o.class ~= 'TerrainBlock' and o.class ~= 'TSForestItemData' and o.class ~= 'GroundCover' then n = n + 1 end end; return n end
 local function groundCovers() local n = 0; for _, o in pairs(objects) do if o.class == 'GroundCover' then n = n + 1 end end; return n end
 local trace = {}
@@ -234,6 +234,15 @@ local function frame()
   clockT = clockT + 1 / 60; frames = frames + 1
   -- (every 900th frame a long one: the hitch log must name it)
   streamer.onUpdate(frames % 900 == 0 and 0.3 or 1 / 60); map.checkTraffic()
+  -- (a frame touches forest types whose live items add up to cfg.shapeItemsPerFrame at most, but its first type)
+  do
+    local fw = streamer._state().fw
+    if fw and fw.touched then
+      local nt = 0; for _ in pairs(fw.touched) do nt = nt + 1 end
+      if nt > maxTouched then maxTouched = nt end
+      if nt > 1 and fw.shapeLoad > streamer.cfg.shapeItemsPerFrame then fail(string.format('a frame touched %d forest types of %d live items (cap %d)', nt, fw.shapeLoad, streamer.cfg.shapeItemsPerFrame)) end
+    end
+  end
   local n = liveObjects(); if n > maxLive then maxLive = n end
   if traceOut and frames % 30 == 0 then
     local S2 = streamer._state()
@@ -257,14 +266,14 @@ local function checkNow()
     for _, e in ipairs(c.recs) do
       local r = (streamer.radii[e.rec.__k] or streamer.radii.other).load
       local d = core.objDist(e.rec, car.x, car.y)
-      if e.id and d > r * 1.1 + 50 + 200 then fail(string.format('%s %s live at %.0f m (radius %d)', e.rec.__k, tostring(e.rec.name), d, r)) end
+      if e.id and d > core.keepRadius(r) + 200 then fail(string.format('%s %s live at %.0f m (radius %d)', e.rec.__k, tostring(e.rec.name), d, r)) end
       if e.id then
         local o = objects[e.id]
         if not o then fail('a live record points at a deleted object') end
         local cr = streamer.radii[e.rec.__k] and streamer.radii[e.rec.__k].collide
         if o and o.pos and e.rec.position and (math.abs(o.pos[1] - (e.rec.position[1] - S.ox)) > 1e-6 or math.abs(o.pos[2] - (e.rec.position[2] - S.oy)) > 1e-6) then fail('an object is not at its place in the current frame') end
         if o and o.class == 'TSStatic' and e.rec.__k == 'ground' and o.fields.collisionType ~= 'None' then fail('a ground model collides') end
-        if o and o.class == 'TSStatic' and cr and o.fields.collisionType ~= 'None' and d > core.collideRadius(cr, 0, 0, 2000) * 1.1 + 50 + 14 * speed then fail(string.format('%s collides at %.0f m (solid %s, want %s, queued %s, ct %s, dropping %s)', e.rec.__k, d, tostring(e.solid), tostring(e.solidWant), tostring(e.solidQueued), tostring(o.fields.collisionType), tostring(c.dropping))) end
+        if o and o.class == 'TSStatic' and cr and o.fields.collisionType ~= 'None' and d > core.keepRadius(core.collideRadius(cr, 0, 0, 2000)) + 14 * speed then fail(string.format('%s collides at %.0f m (solid %s, want %s, queued %s, ct %s, dropping %s)', e.rec.__k, d, tostring(e.solid), tostring(e.solidWant), tostring(e.solidQueued), tostring(o.fields.collisionType), tostring(c.dropping))) end
       end
     end
   end
@@ -331,6 +340,21 @@ if bound then
   if bad > 0 then fail(bad .. ' block samples differ from their cells') end
 end
 
+-- paused (mapng_streamer.pause): the car moves 600 m and nothing is made, removed or moved; then it catches up
+do
+  local c0, d0, i0, r0 = counts.created, counts.deleted, counts.items, counts.itemsRemoved
+  streamer.pause(true)
+  local x0 = car.x
+  car.x = car.x + 600
+  for _ = 1, 300 do frame() end
+  if counts.created ~= c0 or counts.deleted ~= d0 or counts.items ~= i0 or counts.itemsRemoved ~= r0 then fail('the streamer worked while paused') end
+  streamer.pause(false)
+  for _ = 1, 900 do frame() end
+  if counts.created == c0 and counts.items == i0 then fail('nothing was made after the pause') end
+  checkNow()
+  car.x = x0
+end
+
 -- drive far away: everything goes (a point well outside the level)
 local far = (S.fr.W * S.fr.mpp) * 3
 car.x, car.y = far, far
@@ -355,7 +379,7 @@ if counts.navStale > 0 then fail(counts.navStale .. ' frame(s) where the traffic
 if counts.grassFlushes < counts.swaps then fail(string.format('%d block swaps, %d grass flushes', counts.swaps, counts.grassFlushes)) end
 if groundCovers() ~= #(man.groundCover or {}) then fail(string.format('%d GroundCover objects, %d in the level', groundCovers(), #(man.groundCover or {}))) end
 local result = {
-  frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
+  frames = frames, maxTouched = maxTouched, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
   errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navStale = counts.navStale, warmed = streamer._state().stats.warmedTypes or 0, navOutside = counts.navOutside, trafficSetups = counts.trafficSetups, trafficTeleports = counts.trafficTeleports, hitches = streamer._state().stats.hitches, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }

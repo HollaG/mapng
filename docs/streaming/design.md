@@ -321,7 +321,7 @@ What BeamNG.Earth found costs the engine's own time, unseen by a Lua budget, and
 The load-all (non-streamed) chunked export stays as it was and is the fallback: with the merge of release/enhance-map
 (every chunk road staged for the seam join) it exported the same Holland Village area in 305 s, 429.8 MB, 0 lint errors.
 
-## 13. Redo plan (2026-12-13, waiting for the user's approval)
+## 13. Redo plan (2026-12-13, approved by the user the same day)
 
 ### Where it stands
 - **Memory works.** A free-camera flight of 5+ km over the streamed 16 km kaki_bukit kept GPU memory within ~500 MB
@@ -363,6 +363,16 @@ choice; AI traffic wanted; any load time that works.
    ~2 km; collision copies only for what is inside the collide radius, offset 1 mm off the lattice.
 4. **Binary `.cdae`** for every streamed shape (BeamNG.Earth's cdae.py as reference, MIT, attributed).
 5. **The 16 km level again**, then larger.
+
+### Phase 0 and 1, as built (2026-12-13; not yet seen in game)
+- `mapng_streamer.pause(true)` / `pause(false)`: onUpdate does nothing while paused but log frames.
+- Forest: `cfg.shapeItemsPerFrame` 4,000. A frame adds or removes items only of types whose live items add up to
+  that (its first type always may); the rest wait a frame. Per-type live counts are kept (`S.typeCount`); a rebase
+  clears everything at once (`force`). Trees load within 500 m (`radiusCaps.forest`); grass stays at 150 m.
+- Hysteresis: `streamcore.keepRadius(r)` = 1.15 r + 100 m. Object cells, forest and grass cells, and each object
+  (`wantLoaded`) are made within r and removed only past keepRadius(r).
+- The catch-up budget (`loadingBudgetMs`) only in the first 10 s or while stopped with over 200 objects queued.
+- Traffic hold for 0.40: still waits for the game's `freeroam/freeroamConfigurator.lua`.
 
 Done means: a drive at 60-100 km/h over the 16 km level with no frame over 250 ms in a minute's driving (the
 streamer's `last 10 s` lines), GPU memory flat, traffic driving the streamed roads.

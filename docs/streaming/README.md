@@ -68,6 +68,8 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
    game ran a full Lua garbage collection) and every 10 s a `last 10 s:` line (frames, the worst, how many over
    33 / 50 / 100 ms, the engine's worst "Ticking"). `mapng_streamer.hitches()` prints the last 50. Send those lines.
    The budget can be changed live: `mapng_streamer.set('budgetMs', 1)` or `3`.
+   `mapng_streamer.pause(true)` stops all streaming (nothing made or removed; the ground ends at the physics block):
+   if the stutter stays while paused, it is not the streamer's. `mapng_streamer.pause(false)` resumes it.
 4. **Collision near you.** Drive into a building, onto a bridge, along a kerb; at 150 km/h too (collision is turned
    on 14 s ahead). A wall you drive through is a bug: note where.
 5. **Seams and far distances.** Drive across a chunk edge (every 3.6 km at 2 m/px) on a road and off it: no step, no

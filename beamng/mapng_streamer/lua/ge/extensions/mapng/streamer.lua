@@ -85,6 +85,12 @@ M.cfg = {
   -- Forest item made or removed (trees.lua:128-132: ~0.5 us for each item in the level of every shape touched).
   newShapesPerFrame = 1,   -- TSStatic shapes (DAE) never shown before this session, a frame (3 while filling)
   forestItemsPerFrame = 250, -- Forest items made or removed a frame (trees.lua PER_FRAME)
+  -- A frame that adds or removes Forest items costs the engine ~0.5 us for every item in the level of each shape it
+  -- touches (BeamNG.Earth trees.lua:127-132: 300 items of ~20 shapes among 130 k items, ~100 ms; in the user's game
+  -- 2026-12-12, 250 items a frame cost 105-145 ms): a frame touches item types whose live items add up to this at
+  -- most (always at least one type).
+  shapeItemsPerFrame = 4000,
+  paused = false,          -- mapng_streamer.pause(true): nothing made, removed or moved (an A/B test of the streamer's cost)
   forestNewTypesPerFrame = 2,
   -- The hitch log: a frame longer than hitchMs is logged ('W', mapngStreamer) with what the streamer did the frame
   -- before it (the engine's tick that ran long followed that Lua), or 'nothing' (then the hitch is not ours).
@@ -92,7 +98,9 @@ M.cfg = {
   -- 150) but were made out to 1.5 km, ~8,600 DecalRoads in Holland Village; BeamNG.Earth makes its road chunks within
   -- 640 m and drops them at 960 m (roads.lua; lod-research.md §2). The road graph still reads every road (the cells
   -- are read to the largest radius).
-  radiusCaps = { road = 700 },
+  -- Trees within 500 m (900 before: the user's game 2026-12-12, forest batches were the measured cost; "fewer trees
+  -- is fine", 2026-12-13).
+  radiusCaps = { road = 700, forest = 500 },
   hitchMs = 100,
   -- The engine's deferred work for what we made (BeamNG.Earth governor.lua:56-62, 426-436: new shapes, materials and
   -- textures cost the NEXT frame's engine "Ticking" 50-250 ms, unseen by the Lua budget): each frame's Ticking beyond
@@ -107,7 +115,7 @@ local S = nil   -- the level's state (nil: not a streamed level)
 
 local function newFrameWork()
   return { made = {}, newShapes = {}, deleted = 0, cellsRead = 0, forestMade = 0, forestRemoved = 0, forestTypes = {},
-    newTypes = 0, swapMs = nil, urgent = false, reloadMs = nil, navMs = nil, grass = false, luaMs = 0, vehicles = 0 }
+    newTypes = 0, touched = {}, shapeLoad = 0, swapMs = nil, urgent = false, reloadMs = nil, navMs = nil, grass = false, luaMs = 0, vehicles = 0 }
 end
 
 -- A frame's work record as one line (the hitch log).
@@ -403,10 +411,20 @@ local function itemType(name, solid)
   return d
 end
 
+-- May this frame add or remove items of type t? (shapeItemsPerFrame; the first type of a frame always may)
+local function touchType(t)
+  local fw = S.fw
+  if fw.touched[t] then return true end
+  local c = S.typeCount[t] or 0
+  if next(fw.touched) ~= nil and fw.shapeLoad + c > M.cfg.shapeItemsPerFrame then return false end
+  fw.touched[t] = true; fw.shapeLoad = fw.shapeLoad + c
+  return true
+end
+
 local itemMat, itemVec, itemPos
 -- Make up to `budget` items of cell `fc`; returns whether it is done.
 local function forestFill(fc, deadline, clock, cap)
-  if not fc.forest then fc.forest = forestFromPool(); fc.made = {} end
+  if not fc.forest then fc.forest = forestFromPool(); fc.made = {}; fc.madeT = {} end
   local fd = fc.forest:getData()
   if not itemMat then itemMat, itemVec, itemPos = MatrixF(true), vec3(0, 0, 0), vec3(0, 0, 0) end
   local items = fc.items
@@ -419,6 +437,7 @@ local function forestFill(fc, deadline, clock, cap)
       if S.fw.newTypes >= M.cfg.forestNewTypesPerFrame then break end
       S.typesSeen[it.type] = true; S.fw.newTypes = S.fw.newTypes + 1
     end
+    if not touchType(it.type) then break end
     local d = itemType(it.type, fc.solid)
     n = n + 1
     S.fw.forestTypes[it.type] = true
@@ -432,7 +451,9 @@ local function forestFill(fc, deadline, clock, cap)
       end
       itemPos:set(it.pos[1] - S.ox, it.pos[2] - S.oy, it.pos[3]); itemMat:setPosition(itemPos)
       local ok, made = pcall(function() return fd:createNewItem(d, itemMat, it.scale or 1) end)
-      if ok and made then fc.made[#fc.made + 1] = made; S.stats.items = S.stats.items + 1; S.fw.forestMade = S.fw.forestMade + 1
+      if ok and made then
+        fc.made[#fc.made + 1] = made; fc.madeT[#fc.made] = it.type; S.typeCount[it.type] = (S.typeCount[it.type] or 0) + 1
+        S.stats.items = S.stats.items + 1; S.fw.forestMade = S.fw.forestMade + 1
       else S.errors = S.errors + 1 end
     end
     i = i + 1
@@ -476,12 +497,15 @@ local function warmForestTypes()
 end
 
 -- Remove up to `cap` of a dropped cell's items; returns how many (its Forest goes back to the pool once empty).
-local function forestClear(fc, cap)
+local function forestClear(fc, cap, force)
   local n = 0
   if fc.forest and fc.made then
     local fd = fc.forest:getData()
     while #fc.made > 0 and n < cap do
+      local t = fc.madeT and fc.madeT[#fc.made]
+      if t and not force and not touchType(t) then break end
       local it = table.remove(fc.made)
+      if t then fc.madeT[#fc.made + 1] = nil; S.typeCount[t] = math.max(0, (S.typeCount[t] or 1) - 1) end
       pcall(function() fd:removeItem(it) end)
       n = n + 1
     end
@@ -491,7 +515,7 @@ local function forestClear(fc, cap)
     S.forestPool[#S.forestPool + 1] = fc.forest:getID()
     if fc.solid then wantReload(false, true) end
   end
-  fc.forest, fc.made, fc.next, fc.filled = nil, nil, nil, false
+  fc.forest, fc.made, fc.madeT, fc.next, fc.filled = nil, nil, nil, nil, false
   return n, true
 end
 
@@ -531,7 +555,7 @@ local function start(levelName)
     cellRecs = {},       -- object cell key -> { recs = { {rec, id, solid} }, loaded = true }
     cellQueue = {},      -- object cell keys to read
     forestCells = {},    -- key -> { items, forest, made, solid, filled }
-    forestPool = {}, forestCount = 0, types = {},
+    forestPool = {}, forestCount = 0, types = {}, typeCount = {},
     createQ = {}, deleteQ = {}, solidQ = {},
     reload = { pending = false, last = -1e9 },
     lastCheck = -1e9, still = 0, started = now(), errors = 0, maxExt = 0,
@@ -613,14 +637,16 @@ local function plan(x, y, speed)
   local maxR = 0
   for _, r in pairs(M.radii) do if r.load and r.load > maxR then maxR = r.load end end
   local near = core.cellsNear(S.fr, S.man.objects.cells, x, y, maxR, S.maxExt)
+  -- (a cell is read within the largest radius and dropped only past its keep radius: core.keepRadius)
+  local keep = core.cellsNear(S.fr, S.man.objects.cells, x, y, core.keepRadius(maxR), S.maxExt)
   -- object cells to read / drop
-  for key, info in pairs(near) do
+  for key, info in pairs(keep) do
     local c = S.cellRecs[key]
     if c and c.dropping then c.dropping = false; for _, e in ipairs(c.recs) do e.dropped = false end end
-    if info.o and info.o > 0 and not c and not S.cellQueue[key] then S.cellQueue[key] = true end
+    if near[key] and info.o and info.o > 0 and not c and not S.cellQueue[key] then S.cellQueue[key] = true end
   end
   for key, c in pairs(S.cellRecs) do
-    if not near[key] and not c.dropping then
+    if not keep[key] and not c.dropping then
       for _, e in ipairs(c.recs) do
         e.dropped = true; e.queued = false
         if e.id and not e.deleting then e.deleting = true; S.deleteQ[#S.deleteQ + 1] = e end
@@ -664,10 +690,11 @@ local function plan(x, y, speed)
   end
   local wanted = {}
   for _, L in ipairs(layers) do
-    for key, info in pairs(core.cellsNear(L.fr, L.cells, x, y, L.r, 0)) do
+    local add = core.cellsNear(L.fr, L.cells, x, y, L.r, 0)
+    for key, info in pairs(core.cellsNear(L.fr, L.cells, x, y, core.keepRadius(L.r), 0)) do
       local id = L.name .. key
       wanted[id] = true
-      if L.count(info) > 0 and not S.forestCells[id] then
+      if add[key] and L.count(info) > 0 and not S.forestCells[id] then
         local i0, j0 = key:match('^(-?%d+)_(-?%d+)$')
         S.forestCells[id] = { key = key, file = L.file .. key .. '.ndjson', solid = L.solidNear[key] ~= nil, layer = L,
           cx = L.fr.objX0 + (tonumber(i0) + 0.5) * L.fr.objCellM, cy = L.fr.objY0 + (tonumber(j0) + 0.5) * L.fr.objCellM }
@@ -796,7 +823,8 @@ local function work(budgetMs, x, y, speed)
   while #S.forestDropping > 0 and itemRoom > 0 do
     local n, done = forestClear(S.forestDropping[1], itemRoom)
     itemRoom = itemRoom - n
-    if done then table.remove(S.forestDropping, 1) end
+    if done then table.remove(S.forestDropping, 1)
+    elseif n == 0 then break end   -- (this frame's shapes are spent: shapeItemsPerFrame)
   end
   if clock() < deadline and itemRoom > 0 then
     -- the nearest unfilled cell; its file read when it is its turn (one read a frame at most)
@@ -1003,8 +1031,8 @@ local function rebase(x, y)
   for _, c2 in pairs(S.cellRecs) do for _, e in ipairs(c2.recs) do if e.id then despawn(e.id); e.id = nil; e.solid = false end; e.queued = false; e.deleting = false; e.solidQueued = false end end
   S.createQ, S.deleteQ, S.solidQ = {}, {}, {}
   S.stats.objects = 0
-  for _, fc in pairs(S.forestCells) do forestClear(fc, math.huge) end
-  for _, fc in ipairs(S.forestDropping) do forestClear(fc, math.huge) end
+  for _, fc in pairs(S.forestCells) do forestClear(fc, math.huge, true) end
+  for _, fc in ipairs(S.forestDropping) do forestClear(fc, math.huge, true) end
   S.forestCells, S.forestDropping = {}, {}
   for _, veh in ipairs(getAllVehicles and getAllVehicles() or {}) do
     local p = veh:getPosition()
@@ -1183,6 +1211,7 @@ function M.onUpdate(dtReal)
   pcall(noteFrame, dtReal)
   local luaClock = newClock()
   local ok, err = pcall(function()
+    if M.cfg.paused then return end
     local x, y, z, vx, vy, speed = focus()
     if speed < 1 then S.still = S.still + (dtReal or 0) else S.still = 0 end
     -- the block: urgent moves at once, the rest a cell a step within the budget (its own pcall: a failure here must
@@ -1209,7 +1238,9 @@ function M.onUpdate(dtReal)
     if M.cfg.rebaseM > 0 and math.max(math.abs(x - S.ox), math.abs(y - S.oy)) > M.cfg.rebaseM then rebase(x, y) end
     local t = now()
     if t - S.lastCheck >= M.cfg.checkEveryS then S.lastCheck = t; plan(x, y, speed) end
-    S.filling = (t - S.started < 10) or (#S.createQ > 200)
+    -- (the catch-up budget only at the start and while parked: while driving it made frames of 8 ms of work and more
+    -- on a long queue, user's game 2026-12-12)
+    S.filling = (t - S.started < 10) or (speed < 1 and #S.createQ > 200)
     -- (the engine's debt first: what is left of the budget after paying it, BeamNG.Earth governor.lua:346, 433)
     local budget = core.budgetFor(M.cfg, speed, S.still, S.filling)
     if (S.debt or 0) > 0 then
@@ -1278,6 +1309,13 @@ function M.setRadius(kind, load, collide)
   return M.radii[kind]
 end
 function M.showBlock(on) return M.set('hideBlock', not on) end
+-- Nothing made, removed or moved while paused (the frame log goes on): one switch tells whether a stall is the
+-- streamer's. mapng_streamer.pause(true) / pause(false).
+function M.pause(on)
+  M.cfg.paused = on ~= false
+  print('mapng_streamer: ' .. (M.cfg.paused and 'paused (nothing is made, removed or moved; the ground ends at the physics block)' or 'running'))
+  return M.cfg.paused
+end
 -- Not in place: starting again over the live stream left every streamed object, road and Forest in the scene and
 -- made a second full set beside them (user's game, 2026-12-12: the frame rate fell sharply). Radii and budgets that
 -- need a fresh start go in the level's stream/settings.json, then the level is loaded again; the road switches

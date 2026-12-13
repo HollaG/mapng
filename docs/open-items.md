@@ -232,7 +232,9 @@ is where each item's full text, numbers and file names now live.
     so roads became render-only mesh tiles; heavy preparation runs in a separate process, the game only spawns ready
     pieces in ~2 ms slices. Ours: buildings up to 161 k tris a tile, ground median 28 k, thousands of DecalRoads.
   - Redo plan written (docs/streaming/design.md section 13, 2026-12-13) with the user's answers (city and
-    expressway, buildings to ~2 km, fewer trees fine, traffic wanted, any load time); waiting for approval. Also
+    expressway, buildings to ~2 km, fewer trees fine, traffic wanted, any load time); approved 2026-12-13. Phases 0
+    and 1 built (pause switch, the forest shape rule, trees to 500 m, load/unload hysteresis, catch-up only parked;
+    design.md 13 "as built"); check owed in game on the 7 km test level t7_stream. Also
     seen: buildings popping in and out in place with the free camera (no unload hysteresis).
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the

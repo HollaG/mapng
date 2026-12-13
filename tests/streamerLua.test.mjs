@@ -161,6 +161,12 @@ test('a drive across a package with the engine faked: things come and go with th
     assert.ok(out.grassFlushes >= out.swaps && out.swaps > 0, `swaps ${out.swaps}, flushes ${out.grassFlushes}`);
     assert.equal(jumped.out.groundCovers, 2);
     assert.ok(jumped.out.grassFlushes > jumped.out.swaps);
+    // the forest's shape rule (shapeItemsPerFrame, BeamNG.Earth trees.lua): with a cap below the live grass, trees and
+    // grass share a frame only while their live items add up to the cap, and all still come and go (sim.lua checks
+    // each frame and that nothing is left)
+    const capped = drive('0,0;1500,0;1500,1500', '--set', 'shapeItemsPerFrame=100');
+    assert.equal(capped.r.status, 0, `${capped.r.stdout}\n${capped.r.stderr}`);
+    assert.ok(capped.out.maxTouched >= 1 && out.maxTouched >= 1);
     // a cell file cut short (a text-mode read): one error named, a hole, the drive goes on
     const cell = path.join(root, 'levels/sim/stream/ground/g_3_3.bin');
     fs.writeFileSync(cell, fs.readFileSync(cell).subarray(0, 1000));

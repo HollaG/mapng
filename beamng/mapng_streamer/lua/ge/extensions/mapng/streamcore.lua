@@ -137,8 +137,12 @@ function M.objDist(o, x, y)
 end
 
 -- Should an object be loaded / collide, with hysteresis: loaded when within r, kept until r * 1.1 + 50.
+-- Loaded within r, kept until keepRadius(r): a margin so what stands near the edge is not made and deleted over and
+-- over (in game 2026-12-13, buildings popping in and out in place under a slow free camera).
+M.KEEP_FACTOR, M.KEEP_PAD = 1.15, 100
+function M.keepRadius(r) return r * M.KEEP_FACTOR + M.KEEP_PAD end
 function M.wantLoaded(dist, r, loaded)
-  if loaded then return dist <= r * 1.1 + 50 end
+  if loaded then return dist <= M.keepRadius(r) end
   return dist <= r
 end
 
