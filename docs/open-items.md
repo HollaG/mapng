@@ -234,7 +234,9 @@ is where each item's full text, numbers and file names now live.
   - Redo plan written (docs/streaming/design.md section 13, 2026-12-13) with the user's answers (city and
     expressway, buildings to ~2 km, fewer trees fine, traffic wanted, any load time); approved 2026-12-13. Phases 0
     and 1 built (pause switch, the forest shape rule, trees to 500 m, load/unload hysteresis, catch-up only parked;
-    design.md 13 "as built"); check owed in game on the 7 km test level t7_stream. Also
+    design.md 13 "as built"); check owed in game on the 7 km test level t7_stream
+    (centre 1.3353, 103.9050, 3584 px at 2 m/px, 2 x 2 chunks: exported here in 18 min, 0.99 GB; 18,891 empty folders
+    dropped, 6 SimGroups left in the scene). Also
     seen: buildings popping in and out in place with the free camera (no unload hysteresis).
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
