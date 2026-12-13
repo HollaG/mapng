@@ -223,7 +223,14 @@ is where each item's full text, numbers and file names now live.
     card). Estimate from the 16 km stream export's models (scratchpad dae_stats_after.json, rendered share from a
     2 km sample): ~136 M rendered triangles, ~200 M vertices, roughly 8-10 GB of mesh on the GPU (buildings ~60 %,
     ground models ~15-25 %). Streamed at the default radii that is ~4 % (buildings 1.8 km) to ~10 % (ground 3 km) of
-    it, if the engine frees what the streamer deletes: owed, the user's 10-minute drive with GPU memory noted.
+    it, if the engine frees what the streamer deletes. Checked (user, 2026-12-13, free camera over 5+ km of the
+    streamed kaki_bukit, no car): GPU memory stayed within ~500 MB of the start (6.9 GB): the engine frees it, so a
+    streamed level fits the 10 GB card. Flying fast outran the building loading (expected at its budget).
+  - BeamNG.Earth's answers to the same stutter (refs/BeamNG.Earth-main/docs/ARCHITECTURE.md probes and "Roads as
+    meshes"): Collada is parsed on the main thread (131 k tris: 415 ms; keep render tiles <= ~8 k tris, .cdae later);
+    DecalRoads re-clip when the terrain changes (3,740 roads: 140-148 ms a block move, their "massive lag spikes"),
+    so roads became render-only mesh tiles; heavy preparation runs in a separate process, the game only spawns ready
+    pieces in ~2 ms slices. Ours: buildings up to 161 k tris a tile, ground median 28 k, thousands of DecalRoads.
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
