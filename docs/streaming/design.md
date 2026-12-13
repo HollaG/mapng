@@ -320,3 +320,49 @@ What BeamNG.Earth found costs the engine's own time, unseen by a Lua budget, and
 
 The load-all (non-streamed) chunked export stays as it was and is the fallback: with the merge of release/enhance-map
 (every chunk road staged for the seam join) it exported the same Holland Village area in 305 s, 429.8 MB, 0 lint errors.
+
+## 13. Redo plan (2026-12-13, waiting for the user's approval)
+
+### Where it stands
+- **Memory works.** A free-camera flight of 5+ km over the streamed 16 km kaki_bukit kept GPU memory within ~500 MB
+  of its start (6.9 GB): the engine frees what the streamer deletes. The same area loaded whole ran out of RAM, then
+  of the 10 GB card (~136 M rendered triangles, open-items.md).
+- **The stutter does not.** 0.5-2.4 s frames every 1-3 s while driving, most "after: nothing (Lua 0.0 ms)": the cost
+  is the engine's, after what the streamer added. Measured in the user's logs: 250 forest items ~100-140 ms a
+  frame; long runs of ~7 fps with nothing added. Ruled out: grass, forest removal speed, building and sidewalk
+  collision.
+- **Load time**: the navgraph waited 337-400 s over 68,078 empty folders; fixed in 35fed24, not yet seen in game.
+  The traffic hold does not work in 0.40.6 (`spawningOptionsHelper` gone).
+
+### The user's answers (2026-12-13)
+City streets and expressways; buildings seen to ~2 km; fewer trees is fine; roads as models or decals at our
+choice; AI traffic wanted; any load time that works.
+
+### What BeamNG.Earth measured that matches (refs/BeamNG.Earth-main)
+- Forest: a frame that adds or removes items costs ~0.5 us for every item in the level of each shape touched
+  (300 items of ~20 shapes among 130 k items: ~100 ms). Their rule: SHAPE_ITEMS_PER_FRAME 4,000; bushes near the
+  player only (trees.lua:127-132).
+- Collada is parsed on the main thread (131 k tris: 415 ms); render tiles 5-13 k tris, written as binary `.cdae`
+  (server/cdae.py, ARCHITECTURE.md probes and Buildings).
+- DecalRoads re-clip on terrain changes (3,740 roads: 140-148 ms a block move); roads became render-only mesh tiles
+  (ARCHITECTURE.md "Roads as meshes").
+- Collision rebuild ~0.15 ms per 1 k collidable TSStatic tris: keep the colliding set small.
+
+### Phases (each ends with a check in game on a small test level before the next)
+0. **Test level and measurement.** A ~7 km streamed level of the same area (2 x 2 chunks, ~15 min to export) and a
+   real pause switch (`mapng_streamer.pause(true)`: nothing made or removed, whatever the queue), so one A/B in game
+   says whether a cost is the streamer's.
+1. **The known costs, cheap fixes.** Trees: the shape-items rule, trees within ~500 m and small plants within
+   ~150 m, fewer items. Load/unload hysteresis (unload past ~1.15 x the load radius: the in-place pop seen
+   2026-12-13). The catch-up budget only while parked, never while driving. Traffic hold for 0.40 (needs the game's
+   `freeroam/freeroamConfigurator.lua` from the user).
+2. **Roads as meshes in a streamed level.** Road surfaces and markings as render-only model tiles (256 m, <= 8 k tris,
+   the DecalRoad's UV layout and textures), no DecalRoads streamed; the road graph from the manifest as now.
+   Levels loaded whole keep their DecalRoads.
+3. **Smaller models.** Building and ground tiles split to <= ~8 k tris; a lite far version for buildings from ~1 km to
+   ~2 km; collision copies only for what is inside the collide radius, offset 1 mm off the lattice.
+4. **Binary `.cdae`** for every streamed shape (BeamNG.Earth's cdae.py as reference, MIT, attributed).
+5. **The 16 km level again**, then larger.
+
+Done means: a drive at 60-100 km/h over the 16 km level with no frame over 250 ms in a minute's driving (the
+streamer's `last 10 s` lines), GPU memory flat, traffic driving the streamed roads.

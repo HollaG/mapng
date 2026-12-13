@@ -231,6 +231,9 @@ is where each item's full text, numbers and file names now live.
     DecalRoads re-clip when the terrain changes (3,740 roads: 140-148 ms a block move, their "massive lag spikes"),
     so roads became render-only mesh tiles; heavy preparation runs in a separate process, the game only spawns ready
     pieces in ~2 ms slices. Ours: buildings up to 161 k tris a tile, ground median 28 k, thousands of DecalRoads.
+  - Redo plan written (docs/streaming/design.md section 13, 2026-12-13) with the user's answers (city and
+    expressway, buildings to ~2 km, fewer trees fine, traffic wanted, any load time); waiting for approval. Also
+    seen: buildings popping in and out in place with the free camera (no unload hysteresis).
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
