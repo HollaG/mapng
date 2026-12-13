@@ -219,6 +219,11 @@ is where each item's full text, numbers and file names now live.
     carries over between levels, and says when traffic cannot be held. Open: the traffic hold on 0.40
     (freeroam_freeroam.spawningOptionsHelper is gone; the setup moved to freeroam_freeroamConfigurator: needs the
     game's Lua); the user's re-export and load to confirm.
+  - Video memory (2026-12-13): the user's non-streamed 16 km export (4.0 GB) ran out of RAM, then of VRAM (10 GB
+    card). Estimate from the 16 km stream export's models (scratchpad dae_stats_after.json, rendered share from a
+    2 km sample): ~136 M rendered triangles, ~200 M vertices, roughly 8-10 GB of mesh on the GPU (buildings ~60 %,
+    ground models ~15-25 %). Streamed at the default radii that is ~4 % (buildings 1.8 km) to ~10 % (ground 3 km) of
+    it, if the engine frees what the streamer deletes: owed, the user's 10-minute drive with GPU memory noted.
   - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
