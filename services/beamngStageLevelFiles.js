@@ -42,7 +42,7 @@ import { buildBackdropMaterialDefs } from './beamngBackdrop.js';
 import {
   buildBeamNGExportReport, sourceMapData, reportToMarkdown, buildReportJson, SOURCE_DATA_DIR, MAP_DATA_LICENSE,
 } from './beamngExportReport.js';
-import { streamZipToWritable, generateZipToOPFS } from './beamngLevelZip.js';
+import { streamZipToWritable, generateZipToOPFS, withZip64End } from './beamngLevelZip.js';
 import { mapngLevelStamp } from './beamngLevelStamp.js';
 import { buildCubemapMaterialDefs } from './beamngLevelAssets.js';
 import { usedPavingMaterials } from './beamngDecalRoads.js';
@@ -579,7 +579,7 @@ export async function exportLevelScript(ex) {
       if (deckData) zip.file(`${base}/map_assets/custom_assets/bridges/bridge_${key}_deck.dae`, await toZipBinary(deckData));
       for (const e of extras || []) zip.file(`${base}/map_assets/custom_assets/bridges/bridge_${key}_${e.kind}.dae`, await toZipBinary(e.data));
     }
-    zip.file(`${base}/map_assets/custom_assets/bridges/main.materials.json`, JSON.stringify(getBridgeMaterialDefs(), null, 2));
+    zip.file(`${base}/map_assets/custom_assets/bridges/main.materials.json`, JSON.stringify(getBridgeMaterialDefs(exportState.streamedModels), null, 2));
   }
   if (railways?.daes.length > 0) {
     zip.folder(`${base}/map_assets/custom_assets/railways`);
@@ -1113,7 +1113,7 @@ export async function exportCompress(ex) {
   }
   if (!zipBlob && zipDelivery !== 'sink' && zipDelivery !== 'entries') {
     zipDelivery = 'in-memory';
-    zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', streamFiles: true });
+    zipBlob = await withZip64End(zip, await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', streamFiles: true }));
   }
   console.log(`${BEAMNG_EXPORT_SERVICE_LOG} ZIP generated:`, {
     filename: zipFilename,

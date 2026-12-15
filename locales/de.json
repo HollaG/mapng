@@ -711,8 +711,13 @@
       "viewDistanceShort": "Wie weit das Spiel das Level zeichnet.",
       "bundleOsm": "Kartendaten für Fehlerberichte beilegen",
       "bundleOsmHint": "Legt die Kartendaten, aus denen das Level gebaut wurde, ins Level (ein paar MB, vom Spiel nie gelesen), damit ein Fehlerbericht auf genau denselben Daten nachgebaut werden kann.",
+      "levelMap": "Karte im Spiel mit Suche und Routen",
+      "levelMapHint": "Ersetzt in diesem Level die M-Karte des Spiels durch die eigene Karte des Levels: Bilder und Straßen überall (auch wo ein gestreamtes Level noch nicht geladen ist), Suche nach Straßen, Tankstellen, Ladestationen und Bushaltestellen und GPS-Routen mit den Pfeilen des Spiels. Jetzt vorbereitet und im Level gespeichert (einige MB Bilder); im Spiel wird nichts heruntergeladen. Nach der Karte von BeamNG.Earth.",
       "groundModels": "Boden als Modelle (experimentell)",
       "groundModelsHint": "Der Boden als 3D-Modelle statt als BeamNG-Terrain, so kann ein Level jede Form haben. Es lädt langsamer, und der Terrain-Editor funktioniert darauf nicht.",
+      "streamNeedsChunks": "Streaming benötigt in Teilen erzeugtes Gelände. Aktiviere Streaming und generiere erneut. Für ein einzelnes Quadrat mehr als 2048 Pixel pro Seite, keine Drehung und keine hochgeladenen Höhendaten verwenden.",
+      "streamTerrainRoads": "Straßen auf Gelände zeichnen (experimentell)",
+      "streamTerrainRoadsHint": "Testet, ob normale Straßen auf dem Gelände weniger Ruckler verursachen. Brücken und Tunnel behalten ihre eigenen Flächen.",
       "streamPackage": "Gestreamtes Level (experimentell)",
       "streamPackageHint": "Der Inhalt des Levels wird beim Fahren rund um das Auto geladen statt auf einmal, so passt eine ganze Stadt ins Spiel. Braucht ein Level, das in Stücken gebaut wird. Der Streamer ist in der ZIP-Datei des Levels enthalten. Noch nicht im Spiel getestet: siehe docs/streaming/README.md.",
       "buildingTextures": "Gebäudetexturen",
@@ -1504,6 +1509,7 @@
     "otherSettings": "Weitere Einstellungen",
     "otherSettingsValue": "{n} weitere, unter „Feinabstimmung“",
     "bundleOsm": "Kartendaten für Fehlerberichte beilegen",
+    "levelMap": "Karte im Spiel mit Suche und Routen",
     "tiles": "Kacheln",
     "tilesValue": "{n} Kacheln",
     "road": "Straße",
@@ -1712,7 +1718,8 @@
     "curbHeight": "Bordsteinhöhe",
     "curbHeight_low": "Niedrig (8 cm)",
     "curbHeight_flush": "Bündig (3 cm)",
-    "bundleOsm": "Kartendaten für Fehlerberichte beilegen"
+    "bundleOsm": "Kartendaten für Fehlerberichte beilegen",
+    "levelMap": "Karte im Spiel mit Suche und Routen"
   },
   "spawnPoints": {
     "title": "Start- & Quicktravel-Punkte",

@@ -110,7 +110,7 @@ const GROUND_DETAIL_SIZE_M = 2;   // a terrain material's detail size when it na
  * terrain material (terrainDefs: internalName -> TerrainMaterial). worldSize: the map's width in metres (the UVs span
  * it once, so a detail of d metres repeats worldSize / d times).
  */
-export function groundModelMaterialDefs(levelName, surfaces, terrainDefs, worldSize) {
+export function groundModelMaterialDefs(levelName, surfaces, terrainDefs, worldSize, streamed = false) {
   const out = {};
   for (const surface of surfaces) {
     const def = terrainDefs.get(surface) || {};
@@ -121,6 +121,13 @@ export function groundModelMaterialDefs(levelName, surfaces, terrainDefs, worldS
       stage.detailNormalMap = def.normalDetailTex;
       stage.detailNormalMapStrength = 1;
       stage.detailScale = [reps, reps];
+      // The chunk-wide colour map is only one pixel per terrain square.
+      // Use the biome's matching detail texture between grass billboards.
+      if (streamed && (surface === 'Grass' || surface === 'Lawn') && def.baseColorDetailTex) {
+        stage.detailMap = def.baseColorDetailTex;
+        stage.detailBaseColorMapStrength = 0.32;
+        stage.detailNormalMapStrength = 0.45;
+      }
     }
     out[name] = {
       name, mapTo: name, class: 'Material', version: 1.5,

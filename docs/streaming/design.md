@@ -72,7 +72,7 @@ BeamNG.Earth builds its meshes live in a Python/Rust server and only pre-bakes r
    centre, at once when within 0.15 of its width of the edge (follow.lua's 1 km block commits at 192 m).
 5. **Objects in 512 m cells, each with its bounds**: the export reads every model's bounds as it writes it, so the
    game decides per object, without opening the model, whether it is in reach. Radii per kind (manifest `radii`):
-   ground 3 km, buildings 1.8 km, bridges 2.5 km, roads 1.5 km, trees 900 m, props 600 m, lights 450 m.
+   ground 3 km, buildings 1.8 km, bridges 800 m, roads 1.5 km, trees 900 m, props 600 m, lights 450 m.
 10. **The AI's road graph as BeamNG.Earth keeps it** (2026-12-10, after the first in-game test: `map.reset()` with no
    graph, which makes the game parse every road in the scene, took 416-440 ms on the 2.6 km sample, every ~10 s while
    driving). The streamer builds the graph itself from MapNG's nav roads (drivable DecalRoads with lanes, speed limit,
@@ -102,9 +102,10 @@ BeamNG.Earth builds its meshes live in a Python/Rust server and only pre-bakes r
 7. **Everything level-wide stays in the level**: sky, sun, water plane, spawn, signals, sites, decals
    (`main.decals.json`), the forest item types. A streamed level still loads as a normal level; only its content
    comes later.
-8. **The streamer ships inside the level's zip** (`lua/`, `scripts/` at the zip root, as any mod), so a level always
-   carries the streamer it was made for; it does nothing in any other level. It is also built as a mod of its own,
-   to update the streamer without exporting again.
+8. **The streamer ships inside the level ZIP.** BeamNG overlays mounted mods. The build script hashes the Lua
+   sources and uses the first 12 hex digits for both `mapng<id>_streamer` and `stream/manifest-<id>.json`.
+   Two builds have separate imports and each one checks only its own manifest. Levels with identical Lua can
+   share a single extension. The standalone mod still reads legacy `stream/manifest.json` exports.
 
 ## 4. Data format
 
@@ -112,7 +113,7 @@ All in the level zip, beside the usual level files. Level frame: global pixel (g
 corner) is at x = x0 + gx mpp, y = yTop - gy mpp; heights are level z (the first chunk's lowest height is 0, as in a
 merged level).
 
-- `levels/<L>/stream/manifest.json`: `format` "mapng-stream", `version` 1, `frame` {W, H, mpp, x0, yTop},
+- `levels/<L>/stream/manifest-<id>.json` (legacy builds use `manifest.json`): `format` "mapng-stream", `version` 1, `frame` {W, H, mpp, x0, yTop},
   `ground` {cellPx, dir, cells (keys), zMin, zMax, blockPx, squareSize, zBase, maxHeight, materials, start {gx0,
   gy0, position}}, `objects` {cellM 512, x0, y0, dir, forestDir, cells {"i_j": {o, f, ext}}}, `radii`, `spawn`,
   `counts`.
@@ -297,8 +298,125 @@ What BeamNG.Earth found costs the engine's own time, unseen by a Lua budget, and
 - **`.dae` parsing**: a runtime `.dae` is parsed on the main thread, 415 ms for 131 k triangles (ARCHITECTURE.md
   probes); BeamNG.Earth writes binary `.cdae` and keeps meshes to 5-13 k triangles per 256 m building tile. Ours are
   `.dae` XML: buildings 3.4 MB on average per cell, the largest 38.7 MB; ground tiles 2.5 MB. The game converts each
-  to a `.cdae` cache on first use ("Importing COLLADA"), so a first visit pays. Not changed yet: writing `.cdae`
-  (backlog).
+  to a `.cdae` cache on first use ("Importing COLLADA"), so a first visit pays.
+- **Grass and frame scheduling (codex.17).** Use the biome's Grass and Lawn detail colour on
+  streamed model tiles at 0.32 strength with detail normals at 0.45. The chunk colour image still
+  provides the large-scale variation. An explicit ground-cover exclusion suppresses billboards.
+  Stop queue work once a terrain swap finishes, keep urgent collision reloads eligible, and defer
+  navigation work on swap or collision-reload frames. Keep the old driving and filling budgets.
+- **Decal distance (codex.16).** DecalRoad objects and baked TSStatic tiles share a road group.
+  Use the full group radius to select cells and groups, then cap only DecalRoads when planning,
+  rechecking delayed creates and rechecking delayed deletes. The safety buffer applies to the
+  effective radius. Navigation still gets its original records, including navigation-only roads.
+- **Building meshes (2026-12-14, codex.15).** The .13 checkpoint split large close meshes within
+  a single shape. The .14 experiment kept them intact. BeamNG 0.40.6 caches showed indices up to
+  104,943, but each draw group stayed inside a single 65,536-vertex window. Keep the .13 split so
+  every mesh fits, preserving triangle order, materials, detail sizes and a shared distant model.
+  A building generated with only a close detail keeps that cutoff at index zero without extra collision.
+  For all 11 available game caches the triangles grouped by material and detail matched to millimetre
+  precision including winding. Ground and infrastructure retain their earlier checks.
+- **Pending objects (2026-12-14, codex.12).** Each moving planning pass sorts the entire creation
+  queue. Score objects beyond 100 m by averaging current distance with the smaller of current and
+  predicted distance, floored at 100 m. Project velocity two seconds ahead, capped at 80 m. Inside
+  100 m use current distance only. On stopping, restore nearest-first order. Keep the same load,
+  collision and removal tests and per-frame caps. The projection never requests additional objects.
+- **Planning and distances (2026-12-14, codex.11).** Group visual records by kind within each loaded cell.
+  The union of the original boxes is a conservative rejection test. Revisit groups with queued or live
+  objects until their removals finish. Navigation takes the positive-drivability DecalRoad subset,
+  including AI-only records. The optional nearScenery manifest flag and near(boolean) console switch
+  cap lights at 240 m, props at 450 m, wires at 600 m, buildings at 1,250 m, water at 1,600 m,
+  bridges at 1,750 m and ground at 1,850 m. These are experimental distances. The switch saves and
+  restores the current loads. A lower load radius can reduce how far ahead collision is available.
+- **Deck markings (codex.22).** Match the translated deck triangles to the height of the
+  solved paint nodes. A failed sample keeps the complete original projected road.
+
+  ```text
+  Plan      before: live stripe across deck | after: same stripe split at tile boundaries
+  Section   paint edge   +20 mm       +20 mm   paint edge
+                         / deck triangles /
+             lower crossing excluded by height
+  Asphalt   live approach | textured deck (no overlay) | live exit
+  AI        original road nodes and widths all the way across
+  ```
+
+  Only asphalt deck tops qualify. A projected asphalt decal can hide the mesh paint, so
+  keep its rendering only on the approach and exit. Retain the full navigation record.
+
+- **Bridge arrival (2026-12-15, codex.21).** Keep the deck and its collision mesh together
+  from initial creation. The road projection follows at the existing DecalRoad cap.
+
+  ```text
+  Approach      1,750 m             800 m                 450 m
+  Old near      visual bridge  ->   enable collision  ->  paint sometimes missing
+  New                               solid bridge      ->  asphalt and lane lines
+  Section                           deck + collision      paint on deck
+  ```
+
+  This trades distant visibility for reliable projection on the tested approach. Older
+  manifests retain their saved distances.
+
+- **Streamed asphalt bridges (2026-12-15, codex.19).** Keep the projected road and markings.
+  Give the top its own tileable asphalt when every part carries an asphalt road. This provides
+  a visible surface if projection fails. It does not recover missing projected paint.
+
+  ```text
+  Road material -> original deck part or solver edge via road segment -> deck top
+  Plan       before and after    parapet | lane / markings / lane | parapet
+  Section    before              concrete [concrete under decal] concrete
+             after               concrete [asphalt under decal]  concrete
+             both                         same collision mesh
+  ```
+
+- **Railway shapes (2026-12-14, codex.18).** Generated tracks use the same split as bridges.
+  The original scene transform and rail distances apply to each part.
+
+  ```text
+  Before, plan     [----------- one track DAE -----------]
+  After, plan      [ CDAE 1 ][ CDAE 2 ][ CDAE 3 ][ CDAE 4 ]
+  Section, both       steel     steel
+                     ==== sleepers ====
+                    /______ballast______\
+                    ---- collision ------   when supplied
+  No collision detail or unsupported geometry -> keep original DAE
+  ```
+
+- **Bridge and sidewalk shapes (2026-12-14, codex.10).** The merge converts generated infrastructure DAEs
+  into binary shapes with a 12,000-triangle cap per detail. Long shapes split by triangle centre along
+  the longest horizontal axis. Each detail is partitioned independently. Each part retains the source
+  transform and uses the union of its visible and collision bounds for streaming. Fallbacks keep their DAE.
+  The largest sample bridge matched all 172,924 visible and 172,924 collision triangles after decoding.
+  The streamer compares dtSim with the existing wall timer. One-second intervals below 90% report FPS
+  and the ratio. Ten-second summaries also include time with zero simulation delta.
+- **Streamed asphalt (2026-12-13, codex.9).** Ground asphalt uses a level-local opaque material referencing
+  the installed game's textures. The render order follows [BeamNG.Earth's opaque asphalt approach](https://github.com/TecnaGamer/BeamNG.Earth/blob/main/mod/beamng_earth/lua/ge/extensions/beamngEarth/roads.lua#L343-L351).
+  `streamAsphalt.js` clips each section to terrain triangles and carries texture coordinates across cuts.
+  Asphalt sits 3 mm above the higher terrain split. Visual ground simplification, transparent paint rendering
+  and overlapping asphalt at junctions still need in-game checks. Projected roads and unsupported bends
+  retain their decals. The original drivable records for baked asphalt and ground-level invisible roads
+  carry `__navOnly`. The planner skips them and the graph builder still reads them via `allRecs()`.
+- **Streamed markings (2026-12-13, codex.8).** After road joining, `services/streamMarkings.js` converts
+  ground-level lines, crossings, gutters, edges and ground chevrons into 256 m tiles. Each quad belongs
+  to the tile containing its centre. Adjacent tiles share their boundary vertices and texture distance.
+  The [Earth road mesh writer](https://github.com/TecnaGamer/BeamNG.Earth/blob/main/server/roadmesh.py)
+  inspired the ribbons. The exporter samples both edges against the stored ground cells and subdivides
+  where either triangle centre or the shared diagonal midpoint falls outside 4–45 mm above the higher
+  terrain split. Missing ground, tight turns and failed checks retain the entire decal. Projection onto
+  objects, positive drivability and loops also keep the source road. The non-colliding TSStatics use the
+  road radius and diagnostic group. The engine's draw order and slopes between samples need visual checks.
+- **Parked diagnostic (2026-12-13, codex.6).** Each phase moves the loading focus 400 m along X toward
+  the map centre and back at 40 m/s. The car stays put. Forest includes forest items and any grass cells.
+  Roads use the road kind. Models use non-road TSStatics. Object tests use records already in memory.
+  The probe defers terrain moves, collision reloads and graph updates. On transition the next group replans
+  from live IDs. Pending forest work waits until normal streaming resumes. The test does not reproduce
+  camera movement or interactions between groups. Count actual work in each phase before comparing frames.
+- **Binary tile trial (2026-12-13, codex.5).** After chunk material renaming, `streamCdae.js` compiles
+  generated building and ground DAEs into uncompressed [v31 shapes](https://documentation.beamng.com/modding/file_formats/cdae/).
+  Each visible mesh occupies its original detail size. Collision occupies the negative detail. A tile with
+  unsupported features retains its DAE. The original trial capped meshes at 65,535 vertices. The merge records bounds for each
+  successful write, so scene records can be resolved at finish regardless of ZIP order. No streamer changes.
+  Compared with the [Earth writer](https://github.com/TecnaGamer/BeamNG.Earth/blob/main/server/cdae.py)
+  and decoded engine caches for one building and one ground tile. The triangle sets per material and positions
+  match. The engine can order triangles differently and round UVs, tangents and collision normals differently.
 - **Smaller models in a streamed level (2026-12-11):** a streamed chunk now cuts its ground models to 128 squares
   (`STREAM_GROUND_TILE`) and its buildings and sidewalks to 128 m tiles (`STREAM_MODEL_TILE_M`), a quarter of the
   area; a level loaded whole is unchanged. Measured on 16 km of central Singapore at 2 m/px (8192 px, 25 chunks),

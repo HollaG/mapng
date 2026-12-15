@@ -4,11 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createStreamPackager, blockCornerFor, streamFrame, encodeGroundCell, composeBlock, decodeGroundCell, terBytes } from '../services/streamPackage.js';
 
-const REPO = path.resolve(new URL('..', import.meta.url).pathname);
+const REPO = fileURLToPath(new URL('..', import.meta.url)).replaceAll('\\', '/');
 const hasLuajit = spawnSync('luajit', ['-v']).status === 0;
 const skip = hasLuajit ? false : 'luajit is not installed';
 
@@ -18,6 +19,70 @@ function luaRun(code) {
   fs.writeFileSync(file, `package.path = '${REPO}/beamng/mapng_streamer/lua/ge/extensions/?.lua;' .. package.path\n${code}`);
   try { return execFileSync('luajit', [file], { encoding: 'utf8' }); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
+
+test('only the matching streamer holds traffic when two builds are mounted', { skip }, async () => {
+  const { STREAMER_FILES, STREAMER_MANIFEST } = await import('../services/streamerModFiles.generated.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-mod-')).replaceAll('\\', '/');
+  try {
+    for (const [name, text] of Object.entries(STREAMER_FILES)) {
+      const file = path.join(root, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    }
+    const script = Object.keys(STREAMER_FILES).find((p) => p.endsWith('/modScript.lua'));
+    luaRun(`
+      package.path = '${root}/lua/ge/extensions/?.lua;' .. package.path
+      local registered
+      function setExtensionUnloadMode(name, mode) assert(mode == 'manual'); registered = name end
+      dofile('${root}/${script}')
+      local bundled = require((registered:gsub('_', '/')))
+      local legacy = require('mapng/streamer')
+      local traffic = { trafficMode = 'enabled' }
+      freeroam_freeroam = { spawningOptionsHelper = traffic }
+      FS = { fileExists = function(_, p) return p == '/levels/test/stream/${STREAMER_MANIFEST}' end }
+      legacy.onClientPreStartMission('/levels/test/main.level.json')
+      assert(traffic.trafficMode == 'enabled')
+      bundled.onClientPreStartMission('/levels/test/main.level.json')
+      assert(traffic.trafficMode == 'disabled')
+      bundled.onClientEndMission()
+      assert(traffic.trafficMode == 'enabled')
+    `);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the decal cap leaves baked road tiles and their unloading buffer intact', { skip }, () => {
+  luaRun(`
+    local core = require('mapng/streamcore')
+    local m = require('mapng/streamer')
+    local cap, load = m.cfg.decalRoadRadiusM, m.cfg.radiusCaps.road
+    local decal = {class='DecalRoad', __k='road'}
+    local tile = {class='TSStatic', __k='road'}
+    local r = core.loadRadius(decal, load, cap)
+    assert(r == 450 and core.loadRadius(tile, load, cap) == 700)
+    assert(core.loadRadius(decal, 300, cap) == 300)
+    assert(core.loadRadius(decal, load, 700) == 700)
+    assert(core.wantLoaded(450, r, false) and not core.wantLoaded(451, r, false))
+    assert(core.wantLoaded(545, r, true) and not core.wantLoaded(546, r, true))
+    assert(core.wantLoaded(600, core.loadRadius(tile, load, cap), false))
+  `)
+})
+
+test('creation backlog follows turns, protects close objects and resets when parked', { skip }, () => {
+  luaRun(`
+    local core = require('mapng/streamcore')
+    local function entry(x) return {rec={__b={x,0,0,x,0,1}}} end
+    local back, ahead, close, edge = entry(-200), entry(210), entry(-99), entry(115)
+    local q = {back, ahead, edge, close}
+    core.orderCreates(q, 0, 0, 30, 0)
+    assert(q[1]==close and q[2]==edge and q[3]==ahead and q[4]==back)
+    core.orderCreates(q, 0, 0, -30, 0)
+    assert(q[3]==back and q[4]==ahead)
+    core.orderCreates(q, 0, 0, 0, 0)
+    assert(back.d==200 and ahead.d==210 and edge.d==115)
+    core.orderCreates(q, 0, 0, 300, 0)
+    assert(ahead.d==170)
+  `)
+})
 
 test('every streamer Lua file compiles', { skip }, () => {
   for (const f of ['lua/ge/extensions/mapng/streamcore.lua', 'lua/ge/extensions/mapng/streamer.lua', 'lua/ge/extensions/mapng/gcpace.lua', 'scripts/mapng_streamer/modScript.lua']) {
@@ -85,10 +150,13 @@ test('the Lua block corner and composition match the package writer\'s', { skip 
   const enc = { zBase: -2, maxHeight: 64 };
   const js = composeBlock({ n, gx0: 64, gy0: 0, px, cellAt: (i, j) => (cells[`${i}_${j}`] ? decodeGroundCell(cells[`${i}_${j}`]) : null), ...enc });
   const jsTer = terBytes(n, js.q, js.layers, ['DefaultMaterial', 'Grass']);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-cells-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-cells-')).replaceAll('\\', '/');
   for (const [k, b] of Object.entries(cells)) fs.writeFileSync(path.join(dir, `g_${k}.bin`), b);
-  const out = path.join(dir, 'lua.ter');
+  const out = dir + '/lua.ter';
   const res = luaRun(`
+-- Reproduce a runtime that permits arrays but rejects pointer operations (BeamNG 0.40.6).
+local ffi = require('ffi')
+package.loaded.ffi = { new = ffi.new, fill = ffi.fill, string = ffi.string }
 local core = require('mapng/streamcore')
 local fr = { W = ${W}, H = ${H}, mpp = ${mpp}, x0 = ${fr.xOf(0)}, yTop = ${fr.yOf(0)}, cellPx = ${px}, blockPx = ${n}, zBase = ${enc.zBase}, maxHeight = ${enc.maxHeight}, materials = { 'DefaultMaterial', 'Grass' } }
 for _, p in ipairs({ ${pts.map(([x, y]) => `{ ${x}, ${y} }`).join(', ')} }) do local a, b = core.blockCornerFor(fr, p[1], p[2]); io.write(a, ',', b, ';') end
@@ -132,13 +200,17 @@ test('a drive across a package with the engine faked: things come and go with th
     const blk = pk.block();
     put('levels/sim/art/terrains/terrain.ter', blk.ter);
     put('levels/sim/art/forest/managedItemData.json', JSON.stringify({ tree_a: { class: 'TSForestItemData', shapeFile: '/x.dae' }, mapng_grass_grass_0: { class: 'TSForestItemData', shapeFile: '/g.dae' } }));
+    pk.addObject({ class: 'DecalRoad', name: 'aiOnly', material: 'road_invisible', drivability: 1,
+      nodes: [[0, 0, 10, 6], [50, 0, 10, 6]] });
     const { manifest } = await pk.finish();
     assert.equal(manifest.counts.grass, 200 * 200);
     const drive = (route, ...more) => {
-      const r = spawnSync('luajit', [path.join(REPO, 'tests/lua/sim.lua'), root, 'sim', route, '--speed', '40', '--trace', path.join(root, 't.ndjson'), ...more], { encoding: 'utf8' });
+      fs.mkdirSync(path.join(root, 'temp/mapng_stream/sim'), { recursive: true });
+      const r = spawnSync('luajit', [REPO + 'tests/lua/sim.lua', root, 'sim', route, '--speed', '40', '--trace', path.join(root, 't.ndjson'), ...more], { encoding: 'utf8' });
+      if (r.error) throw r.error;
       return { r, out: JSON.parse(r.stdout.trim().split('\n').pop() || '{}'), trace: fs.readFileSync(path.join(root, 't.ndjson'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
     };
-    const { r, out, trace } = drive('0,0;1800,0;1800,1800;-1800,-1800');
+    const { r, out, trace } = drive('0,0;1800,0;1800,1800;-1800,-1800', '--probe');
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
     // (grass every 20 m within 150 m: ~180 clumps; a 128 m cell's 41 more at most each side; trees within 900 m ~250)
     // the AI's road graph: built here and handed over every ~400 m of driving (map.reset() parsing the scene took 440 ms
@@ -169,6 +241,8 @@ test('a drive across a package with the engine faked: things come and go with th
     assert.equal(cut.out.errors, 1);
     assert.ok(out.swaps >= 3, `block swaps: ${out.swaps}`);
     assert.equal(out.created, out.deleted);
+    assert.ok(out.renderRests > 0, 'the drive exercised render recovery');
+    assert.ok(out.peakDeletes > 0 && out.peakDeletes <= 24, 'removals stay within the per-frame cap');
     assert.ok(out.maxLive < 400 * 2, `at most this many objects at once: ${out.maxLive}`);
     // (every item made is removed again, but the warm-up's: one a forest type, kept for the session)
     assert.ok(out.warmed >= 1 && out.items > out.warmed && out.items - out.warmed === out.itemsRemoved, `items ${out.items}, removed ${out.itemsRemoved}, warmed ${out.warmed}`);

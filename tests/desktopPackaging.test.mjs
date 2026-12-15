@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,7 +8,7 @@ import path from 'node:path';
 // lists: a module main.js imports but the list leaves out crashes the
 // installed app at start (development runs from the folder and never sees it).
 test('every desktop module the app imports is packaged', () => {
-  const dir = new URL('../desktop/', import.meta.url).pathname;
+  const dir = fileURLToPath(new URL('../desktop/', import.meta.url));
   const yml = fs.readFileSync(path.join(dir, 'electron-builder.yml'), 'utf8');
   const listed = new Set();
   let inFiles = false;
@@ -33,7 +34,7 @@ test('every desktop module the app imports is packaged', () => {
 // missing there makes the installed app fall back (the resampler: a 16k map
 // resampled on one thread, tens of minutes) or fail.
 test('every worker module the services start is staged beside the runner', () => {
-  const root = new URL('../', import.meta.url).pathname;
+  const root = fileURLToPath(new URL('../', import.meta.url));
   const stage = fs.readFileSync(path.join(root, 'desktop/scripts/stage.mjs'), 'utf8');
   const staged = new Set([...stage.match(/WORKER_MODULES = \[([^\]]*)\]/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]));
   const started = new Set();
@@ -52,7 +53,7 @@ test('every worker module the services start is staged beside the runner', () =>
 // would only show when the app runs: every one must at least compile.
 test('the desktop main process and runners compile', async () => {
   const { spawnSync } = await import('node:child_process');
-  const root = new URL('../desktop/', import.meta.url).pathname;
+  const root = fileURLToPath(new URL('../desktop/', import.meta.url));
   const files = ['main.js', 'updater.js', 'levelLibrary.js', 'modsFolder.js', 'crashReports.js', 'reportScrub.js',
     ...fs.readdirSync(path.join(root, 'runner')).filter((f) => f.endsWith('.mjs')).map((f) => `runner/${f}`)];
   for (const f of files) {

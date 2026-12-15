@@ -8,16 +8,22 @@
 // Nothing here knows about any place.
 
 import { structureDepth } from '../beamngBridges.js';
+import { GLOBAL_DECAL_MATERIALS } from '../beamngRoadStyles.js';
 
 /**
  * Bridge decks from the classified graph: every deck stretch is a part;
  * parts meeting at a node (deck end to deck end) form one deck.
  */
-export function decksFromSolver(graph) {
+export function decksFromSolver(graph, roads = []) {
   const { edges } = graph;
   const z = graph.profile?.z;
   const segs = (graph.classes?.segments || []).filter((s) => s.kind === 'deck' && s.i1 > s.i0);
   if (!z || !segs.length) return [];
+  // Solver decks replace the original parts. Match their edges to the drawn roads by segment.
+  const asphalt = new Set();
+  for (const group of roads) for (const road of group.__items || []) {
+    if (road.__owner != null && road.material === GLOBAL_DECAL_MATERIALS.asphalt) asphalt.add(road.__owner);
+  }
   // union-find over deck stretches joined at nodes
   const parent = segs.map((_, i) => i);
   const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
@@ -51,6 +57,7 @@ export function decksFromSolver(graph) {
       paint: e.paint || undefined, bridgeKind: e.bridgeKind || undefined, movable: e.movable || undefined, wikidata: e.wikidata || undefined,
       osm: { id: e.wayId ?? null, name: null, highway: e.highway || null, surface: e.surface || null },
       ...(e.rail ? { rail: e.rail } : {}),
+      asphalt: !e.rail && asphalt.has(e.seg),
       edge: s.edge, s0: s.s0, s1: s.s1,
     };
     const root = find(idx);

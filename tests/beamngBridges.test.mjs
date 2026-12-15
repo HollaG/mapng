@@ -213,6 +213,7 @@ test('an overpass baked into the elevation: the road under it is not drawn over 
   assert.ok(zNear(0) - zNear(80) < 0.6, `I-65 climbs ${(zNear(0) - zNear(80)).toFixed(2)} m under the bridge`);
   assert.ok(groups.bridges.humps.length > 0, 'the hump was found');
   const deck = groups.bridges.decks[0].parts[0];
+  assert.equal(deck.asphalt, true, 'the projected asphalt road identifies its deck for streaming');
   const mid = deck.z[deck.xy.findIndex(([x]) => x >= 0)];
   assert.ok(mid - zNear(0) > 5.5, `deck ${(mid - zNear(0)).toFixed(2)} m over I-65`);
 });

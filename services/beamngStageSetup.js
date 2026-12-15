@@ -86,6 +86,7 @@ export function exportSetup(ex) {
   } = options;
   exportState.groundAsModels = !!groundAsModels;
   exportState.streamedModels = !!(options.streamPackage && Array.isArray(chunkCore));
+  exportState.streamTerrainRoads = exportState.streamedModels && options.streamTerrainRoads === true;
   console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Model sizes: ${exportState.streamedModels ? `a streamed level's chunk: ground models of ${STREAM_GROUND_TILE} squares, buildings and sidewalks in ${STREAM_MODEL_TILE_M} m tiles (the game reads each new model on its main thread as the car reaches it)` : 'as for a level loaded whole'}.`);
   exportState.chunkZAdjust = null;
   {
@@ -97,7 +98,9 @@ export function exportSetup(ex) {
       : null;
     if (exportState.chunkOwns) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Chunk: keeping only its core, pixels ${chunkCore.join(', ')} of ${N}² (ground, objects by position, roads cut at its edge).`);
   }
-  console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground: ${groundAsModels ? `as models (experimental): the ground in tiled models with collision (the only TerrainBlock a small flat anchor under the spawn)${groundKeepSquare ? ', only the shape\'s squares' : ''}; DecalRoads projected onto objects; no ground cover (it grows on TerrainBlock layers only)` : 'a TerrainBlock (the default)'}.`);
+  if (options?.groundCoverOnTerrain) {
+    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground: streamed model tiles over a hidden terrain block. Ground cover uses terrain layers when enabled.`);
+  } else console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground: ${groundAsModels ? `as models (experimental): the ground in tiled models with collision (the only TerrainBlock a small flat anchor under the spawn)${groundKeepSquare ? ', only the shape\'s squares' : ''}; DecalRoads projected onto objects; no ground cover (it grows on TerrainBlock layers only)` : 'a TerrainBlock (the default)'}.`);
   // (raised sidewalks are built only in the mesh style; the decal style draws strips instead)
   const includeSidewalks = sidewalksWanted && sidewalkStyle !== 'decal';
   const sidewalkStrips = sidewalksWanted && sidewalkStyle === 'decal';

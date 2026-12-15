@@ -46,7 +46,12 @@ export function toNDJSON(objects) {
   return objects
     .flatMap((o) => {
       const { __items, ...rest } = o;
-      if (exportState.groundAsModels && rest.class === 'DecalRoad') rest.overObjects = true;
+      // The road builder already marks structures and their approaches. Only force all
+      // roads onto meshes when the moving terrain is absent or the experiment is off.
+      if (exportState.groundAsModels && rest.class === 'DecalRoad') {
+        rest.overObjects = !exportState.streamTerrainRoads || !!rest.overObjects;
+      }
+      if (exportState.streamTerrainRoads && rest.class === 'TSStatic' && rest.name?.startsWith('ground_')) rest.decalType = 'None';
       if (!owns || LEVEL_WIDE_CLASSES.has(rest.class)) return [JSON.stringify(rest)];
       // (on ground the seam blend moved: up or down with it)
       if (dz && rest.class !== 'SimGroup') {

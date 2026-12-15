@@ -154,6 +154,9 @@ export function exportPhaseWeights({ size, osmFeatureCount, roadCount, buildingC
     furniture: 0.2 + 0.23 * px + 0.00036 * r + 0.00015 * b + 0.000014 * f,
     vegetation: 0.03 + 0.42 * px + 0.0000084 * f,
     assets: 0.03,
+    // (the level map, docs/levelmap/design.md: its picture tiles ~a JPEG per 256 px square, and the road graph; not
+    // yet fitted to timed runs)
+    levelmap: 0.05 + 0.6 * px + 0.00005 * r,
     zip: 0.01 + 0.13 * px + 0.00002 * r,
     // (the archive's writing, ~a file a named road: 5.5 s for 781 files / 2343 roads at 1024 in the browser)
     compress: 0.5 + 2 * px + 0.0015 * r,

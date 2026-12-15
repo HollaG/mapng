@@ -4,11 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 
 const SCRIPT = `
 import http from 'node:http';
-import { installBrowserShims } from ${JSON.stringify(fileURLToPath(new URL('../desktop/runner/browserShims.mjs', import.meta.url)))};
+import { installBrowserShims } from ${JSON.stringify(new URL('../desktop/runner/browserShims.mjs', import.meta.url).href)};
 const seen = [];
 const serve = (handler) => new Promise((resolve) => { const s = http.createServer(handler); s.listen(0, '127.0.0.1', () => resolve(s)); });
 const other = await serve((req, res) => { seen.push({ at: 'other', method: req.method, key: req.headers['x-api-key'] || null }); res.end('other'); });

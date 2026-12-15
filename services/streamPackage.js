@@ -16,6 +16,8 @@
 // east and gy south from the level's NW corner, is the height sample at x = (gx - W/2) mpp, y = (H/2 - 1 - gy) mpp;
 // heights are z = h - ref, ref the first chunk's lowest height (the merge's own reference, chunkMerge.js).
 
+import { bakeMarkings, markingGround, markingDecks } from './streamMarkings.js';
+
 export const STREAM_FORMAT = 'mapng-stream';
 export const STREAM_VERSION = 1;
 export const GROUND_CELL_PX = 256;     // divides the chunks' core (1792 = 7 x 256), so a cell is in one chunk's core
@@ -31,7 +33,8 @@ export const STREAM_DIR = 'stream';
 export const STREAM_RADII = {
   ground: { load: 3000, collide: null },
   building: { load: 1800, collide: 350 },
-  bridge: { load: 2500, collide: 800 },
+  // Projected roads can miss a deck first created without its collision mesh.
+  bridge: { load: 800, collide: 800 },
   road: { load: 1500, collide: null },
   sidewalk: { load: 800, collide: 350 },
   rail: { load: 1200, collide: 350 },
@@ -315,12 +318,15 @@ export function blockPosition(frame, gx0, gy0, n, zBase) {
  * holdTerrainBlock, finish }. put(path, bytes|string) writes a level file; scratch (desktop: services on disk) holds
  * the objects until their shapes' bounds are known, else memory does.
  */
-export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null, log = () => {}, materials = null, cellPx = GROUND_CELL_PX }) {
+export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null, log = () => {}, materials = null, cellPx = GROUND_CELL_PX, manifestName = 'manifest.json' }) {
   let mats = materials ? materials.slice(0, 254) : null;
   const frame = streamFrame(W, H, mpp);
   const base = `levels/${levelName}/${STREAM_DIR}`;
   const n = streamBlockPx(mpp);
   const shapeBounds = new Map();
+  const shapeParts = new Map();
+  const decks = markingDecks();
+  const paintGround = markingGround({ W, H, mpp, cellPx, scratch, decode: decodeGroundCell });
   const groundCells = new Map();      // key -> { zMin, zMax } (the bytes are written at once)
   const kept = new Map();             // the start block's cells, decoded, until finish
   let wantStart = null;               // the start block's corner, once the spawn is known
@@ -349,7 +355,7 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
   }
 
   return {
-    frame, blockPx: n, cellPx, shapeBounds,
+    frame, blockPx: n, cellPx, shapeBounds, shapeParts, decks,
     /** A shape file's bounds (its level path, as TSStatic shapeName names it). */
     addShapeBounds(path, text) {
       const b = daeBounds(text);
@@ -370,6 +376,7 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
       const cells = groundCellsOfChunk({ ...args, W, H, px: cellPx });
       for (const c of cells) {
         await put(`${base}/ground/g_${c.key}.bin`, c.bytes);
+        paintGround.add(c.key, c.bytes);
         groundCells.set(c.key, { zMin: c.zMin, zMax: c.zMax });
         if (c.zMin < zLo) zLo = c.zMin; if (c.zMax > zHi) zHi = c.zMax;
         if (startWanted(c.ci, c.cj)) kept.set(c.key, decodeGroundCell(c.bytes));
@@ -380,6 +387,7 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
     },
     /** One object (level coordinates), its bounds resolved at finish. */
     addObject(o) {
+      if (o.class === 'TSStatic' && o.shapeName?.endsWith('_deck.dae')) decks.place(o);
       const line = JSON.stringify(o);
       if (scratch) stage('stream objects', line); else pendingMem.push(line);
       counts.objects++;
@@ -402,12 +410,33 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
       if (scratch) flush('stream objects');
       const buckets = scratch ? null : new Map();
       const lines = scratch ? scratch.lines('stream objects') : pendingMem;
-      let unknownShapes = 0;
-      for await (const line of lines) {
-        const o = JSON.parse(line);
-        const b = objectBounds(o, shapeBounds);
-        if (o.class === 'TSStatic' && o.shapeName && !shapeBounds.has(String(o.shapeName).replace(/^\/+/, '').toLowerCase())) unknownShapes++;
-        const kind = objectKind(o);
+      let unknownShapes = 0; let terrainRoads = 0; let objectRoads = 0;
+      counts.objects = 0;
+      decks.index();
+      const records = bakeMarkings(lines, { ground: paintGround, decks, mpp, base, put, log, scratch, stage, flush });
+      // Resolve once all chunk files are present. Each part uses the source
+      // transform, with its own bounds, cell membership and collision radius.
+      async function* expanded() {
+        for await (const record of records) {
+          const parts = record.class === 'TSStatic' && record.shapeName &&
+            shapeParts.get(record.shapeName.replace(/^\/+/, '').toLowerCase());
+          if (!parts) { yield record; continue; }
+          for (const [i, shapeName] of parts.entries()) {
+            yield { ...record, shapeName, name: record.name + '_part' + i, persistentId: undefined, __b: undefined };
+          }
+        }
+      }
+      for await (const o of expanded()) {
+        counts.objects++;
+        // Scene records may precede their assets. Switch only after a successful binary write.
+        if (o.class === 'TSStatic' && o.shapeName?.endsWith('.dae')) {
+          const binary = o.shapeName.slice(0, -4) + '.cdae';
+          if (shapeBounds.has(binary.replace(/^\/+/, '').toLowerCase())) o.shapeName = binary;
+        }
+        const b = o.__b || objectBounds(o, shapeBounds);
+        if (!o.__b && o.class === 'TSStatic' && o.shapeName && !shapeBounds.has(String(o.shapeName).replace(/^\/+/, '').toLowerCase())) unknownShapes++;
+        const kind = o.__k || objectKind(o);
+        if (o.class === 'DecalRoad') { if (o.overObjects) objectRoads++; else terrainRoads++; }
         const [i, j] = objectCellOf(frame, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2);
         const key = `${i}_${j}`;
         const out = JSON.stringify({ ...o, __k: kind, __b: b });
@@ -457,7 +486,9 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
         spawn,
         counts,
       };
-      await put(`${base}/manifest.json`, JSON.stringify(manifest, null, 1));
+      await put(`${base}/${manifestName}`, JSON.stringify(manifest, null, 1));
+      log(`stream: ${terrainRoads} DecalRoad(s) on terrain, ${objectRoads} projected over objects`);
+      log(`stream: bridge load ${STREAM_RADII.bridge.load} m, collision ${STREAM_RADII.bridge.collide} m so decks are solid before road projection`);
       log(`stream: ${counts.objects} object(s) in ${[...cellsIndex.values()].filter((c) => c.o).length} cell(s) of ${OBJECT_CELL_M} m (${Object.entries(counts.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}); ${counts.forest} tree and prop item(s), ${counts.grass} grass clump(s) (a layer of its own, loaded within ${STREAM_RADII.grass.load} m), ${groundCovers.length} GroundCover object(s) on the hidden TerrainBlock (${groundCovers.map((g) => g.name).join(", ") || "none"}); ${counts.ground} ground cell(s); ${unknownShapes ? `${unknownShapes} shape(s) with no bounds read (their position, padded, stands for them)` : 'every shape\'s bounds read'}; height encoding zBase ${enc.zBase} m, maxHeight ${enc.maxHeight} m (${(enc.maxHeight / 65536 * 1000).toFixed(2)} mm a step); the start block at (${position.map((v) => v.toFixed(1)).join(', ')}) from ${fromCells} cell(s)`);
       return { manifest, ter };
     },

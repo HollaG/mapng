@@ -13,7 +13,10 @@
 import { createChunkSceneStaging, liveGroups } from './chunkSceneStaging.js';
 import { PACK_LEVEL_DIR } from './buildingTexturePack.js';
 import { createStreamPackager } from './streamPackage.js';
-import { STREAMER_FILES, STREAMER_VERSION } from './streamerModFiles.generated.js';
+import { compileTile, compileInfrastructure } from './streamCdae.js';
+import { STREAMER_FILES, STREAMER_MANIFEST, STREAMER_VERSION } from './streamerModFiles.generated.js';
+import { LEVEL_MAP_DIR } from './levelMapData.js';
+import { finishChunkedLevelMap } from './levelMapMerge.js';
 
 const LEVEL_WIDE = new Set(['TerrainBlock', 'LevelInfo', 'ScatterSky', 'TimeOfDay', 'CloudLayer', 'SkyBox', 'Sun', 'WaterPlane', 'SpawnSphere', 'CameraBookmark', 'BeamNGWorldIconsRenderer', 'CubemapData', 'Precipitation', 'Forest', 'ForestWindEmitter', 'GroundCover', 'TerrainMaterialSet', 'SFXEmitter']);
 const LINES = new Set(['DecalRoad', 'River', 'MeshRoad']);
@@ -104,7 +107,7 @@ export function joinSeamRoads(roads, near = 0.3, dzMax = 0.5, geometry = null) {
   // which chunk cut each end (a joined road's far end is the far piece's)
   for (const r of roads) r.ends = { first: r.chunk, last: r.chunk };
   const endOf = (r, at) => (at === 'first' ? r.o.nodes[0] : r.o.nodes[r.o.nodes.length - 1]);
-  const same = (a, b) => a.material === b.material && !!a.oneWay === !!b.oneWay && (a.drivability ?? 1) === (b.drivability ?? 1);
+  const same = (a, b) => a.material === b.material && !!a.overObjects === !!b.overObjects && !!a.oneWay === !!b.oneWay && (a.drivability ?? 1) === (b.drivability ?? 1);
   let joins = 0; let ambiguous = 0;
   const fits = (e, f) => {
     if (e.r === f.r || e.r.ends[e.at] === f.r.ends[f.at] || !same(e.r.o, f.r.o)) return false;
@@ -253,7 +256,7 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
   const staged = scratch ? createChunkSceneStaging(scratch, sink.putStream) : null;
   // A streamed level (services/streamPackage.js; stream: { W, H, mpp }): the chunks' objects, roads and forest items go
   // to the stream package in cells, their ground to height cells; the scene keeps the level-wide objects only.
-  const packager = stream ? createStreamPackager({ put: (p, d) => sink.put(p, d), levelName, W: stream.W, H: stream.H, mpp: stream.mpp, scratch, log, materials: stream.materials || null, cellPx: stream.cellPx }) : null;
+  const packager = stream ? createStreamPackager({ put: (p, d) => sink.put(p, d), levelName, W: stream.W, H: stream.H, mpp: stream.mpp, scratch, log, materials: stream.materials || null, cellPx: stream.cellPx, manifestName: STREAMER_MANIFEST }) : null;
   const put = (path, data) => sink.put(path, data);
   const gathered = new Map();   // path -> lines (items, forest) or decal instances
   const materials = new Map();  // path -> merged object
@@ -263,15 +266,23 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
   // that is not at the level's root, so in the game's map the roads stood far off any picture (user, road mode,
   // 2026-11-24). Every chunk's tile is kept, its picture under chunks/<key>/, its corner moved with the chunk)
   let info = null; const minimap = [];
+  // (the level map's parts, one per chunk (services/beamngStageLevelMap.js), joined at finish into the level's map)
+  const mapParts = [];
   async function add(c) {
     if (!Number.isFinite(Number(c.minHeight))) throw new Error(`chunk ${c.key} has no lowest height: it cannot be set at its height in the level`);
     if (ref === null) ref = Number(c.minHeight);
     const dx = c.offsetM.x; const dy = c.offsetM.y; const dz = Number(c.minHeight) - ref;
     const from = `levels/${c.levelName}/`;
     let objects = 0; let assets = 0;
+    let buildings = 0; let ground = 0; let fallback = 0;
+    let bridges = 0; let sidewalks = 0; let tracks = 0; let pieces = 0;
     for (const name of Object.keys(c.zip.files)) {
       const f = c.zip.files[name]; if (f.dir || !name.startsWith(from)) continue;
       const rel = name.slice(from.length);
+      if (rel === `${LEVEL_MAP_DIR}/part.json`) {
+        mapParts.push({ ...JSON.parse(await f.async('string')), key: c.key, dx, dy, dz });
+        continue;
+      }
       const isItems = rel.endsWith('items.level.json');
       const isForest = /^forest\/.*\.forest4\.json$/.test(rel);
       if (isItems || isForest) {
@@ -382,6 +393,52 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       const path = `levels/${levelName}/chunks/${c.key}/${rel}`;
       if (/\.(dae|json|lua|cs)$/.test(rel)) {
         const text = rewritePaths(await f.async('string'), c.levelName, levelName, c.key);
+        if (packager && /^map_assets\/custom_assets\/(bridges\/bridge_|sidewalks\/sidewalks_|railways\/track_)[^/]+\.dae$/.test(rel)) {
+          let parts;
+          const deck = /\/bridges\/bridge_b\d+_deck\.dae$/.test(rel);
+          try {
+            parts = compileInfrastructure(text, undefined, deck
+              ? (positions, indices) => packager.decks.mesh(path, positions, indices) : null);
+          }
+          catch (err) {
+            fallback++;
+            log(`stream: kept ${rel} as DAE in chunk ${c.key} (${err.message})`);
+          }
+          if (parts) {
+            const paths = [];
+            for (const [i, part] of parts.entries()) {
+              const binaryPath = path.slice(0, -4) + (parts.length > 1 ? '_part' + i : '') + '.cdae';
+              await put(binaryPath, part.data);
+              packager.shapeBounds.set(binaryPath.toLowerCase(), part.bounds);
+              paths.push('/' + binaryPath);
+              assets++;
+            }
+            if (parts.length > 1) packager.shapeParts.set(path.toLowerCase(), paths);
+            if (rel.includes('/bridges/')) bridges++;
+            else if (rel.includes('/railways/')) tracks++;
+            else sidewalks++;
+            pieces += parts.length;
+            continue;
+          }
+        }
+        if (packager && /^map_assets\/custom_assets\/(ground\/ground_|osm_objects\/buildings\/bld_)[^/]+\.dae$/.test(rel)) {
+          let tile;
+          try { tile = compileTile(text); }
+          catch (err) {
+            fallback++;
+            log(`stream: kept ${rel} as DAE in chunk ${c.key} (${err.message})`);
+          }
+          if (tile) {
+            const binaryPath = path.slice(0, -4) + '.cdae';
+            if (tile.splitMeshes) log(`stream: ${rel} in chunk ${c.key} split into ${tile.splitMeshes} close-up meshes inside one CDAE`);
+            if (tile.minDetail > 2) log(`stream: ${rel} in chunk ${c.key} kept close-only detail ${tile.minDetail} without collision`);
+            await put(binaryPath, tile.data);
+            packager.shapeBounds.set(binaryPath.toLowerCase(), tile.bounds);
+            if (rel.includes('/ground/')) ground++; else buildings++;
+            assets++;
+            continue;
+          }
+        }
         if (packager && rel.endsWith('.dae')) packager.addShapeBounds(path, text);
         await put(path, text);
       }
@@ -390,6 +447,7 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
     }
     // (streamed: the chunk's ground in height cells, level z = height - the level's reference)
     if (packager && c.ground) await packager.addGround({ ...c.ground, dz: -ref });
+    if (packager) log(`stream: chunk ${c.key} compiled ${buildings} building and ${ground} ground tiles to CDAE v31, ${bridges} bridge, ${sidewalks} sidewalk and ${tracks} railway files into ${pieces} parts, ${fallback} kept as DAE`);
     log(`chunk ${c.key}: moved by (${dx.toFixed(1)}, ${dy.toFixed(1)}, ${dz.toFixed(2)}) m; ${objects} object line(s), ${assets} asset file(s)`);
     first = false; n++;
   }
@@ -485,11 +543,12 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       else await put(path, linesBytes(lines));
     }
     for (const [path, obj] of materials) await put(path, JSON.stringify(obj, null, 2));
+    if (mapParts.length) await finishChunkedLevelMap(mapParts, { put, levelName, streamed: !!packager, log });
     if (packager) {
       await packager.finish({ putStream: sink.putStream || null });
       // (the streamer itself, at the zip's root as any mod's Lua: the level carries the streamer it was made for)
       for (const [p, text] of Object.entries(STREAMER_FILES)) await put(p, text);
-      log(`stream: the streamer mod ${STREAMER_VERSION} (${Object.keys(STREAMER_FILES).length} files) put in the level's zip: ${Object.keys(STREAMER_FILES).join(', ')}`);
+      log(`stream: the streamer mod ${STREAMER_VERSION} for ${STREAMER_MANIFEST} (${Object.keys(STREAMER_FILES).length} files) put in the level's zip: ${Object.keys(STREAMER_FILES).join(', ')}`);
     }
   }
   return { add, finish };

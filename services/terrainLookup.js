@@ -66,11 +66,15 @@ export function terrainDrape(terrainData, squareSize) {
     const i = Math.floor(fx); const j = Math.floor(fj); const u = fx - i; const v = fj - j;
     // corners by (i, j) from the south-west; heightmap rows from the north
     const h00 = at(i, height - 1 - j); const h10 = at(i + 1, height - 1 - j); const h01 = at(i, height - 2 - j); const h11 = at(i + 1, height - 2 - j);
-    const a = u + v <= 1 ? h00 + (h10 - h00) * u + (h01 - h00) * v : h11 + (h01 - h11) * (1 - u) + (h10 - h11) * (1 - v);
-    const b = u >= v ? h00 + (h10 - h00) * u + (h11 - h10) * v : h00 + (h01 - h00) * v + (h11 - h01) * u;
-    return Math.max(a, b);
+    return drapeHeight(h00, h10, h01, h11, u, v);
   };
   return { drapeAt, grid: { sq: squareSize, ox: -(width / 2) * squareSize, oy: -(height / 2) * squareSize } };
+}
+
+export function drapeHeight(h00, h10, h01, h11, u, v) {
+  const a = u + v <= 1 ? h00 + (h10 - h00) * u + (h01 - h00) * v : h11 + (h01 - h11) * (1 - u) + (h10 - h11) * (1 - v);
+  const b = u >= v ? h00 + (h10 - h00) * u + (h11 - h10) * v : h00 + (h01 - h00) * v + (h11 - h01) * u;
+  return Math.max(a, b);
 }
 
 export function geoToWorldPoint(lat, lng, terrainData, squareSize, zOffset = 0) {

@@ -8,15 +8,16 @@
 //   node scripts/streaming/checkPackage.mjs <level.zip> [--json out.json]
 import fs from 'node:fs';
 import JSZip from 'jszip';
-import { decodeGroundCell, daeBounds } from '../../services/streamPackage.js';
+import { decodeGroundCell } from '../../services/streamPackage.js';
+import { readTile } from './readTile.mjs';
 
 const file = process.argv[2];
 if (!file) { console.error('usage: checkPackage.mjs <level.zip> [--json out.json]'); process.exit(2); }
 const zip = await JSZip.loadAsync(fs.readFileSync(file));
-const manPath = Object.keys(zip.files).find((f) => f.endsWith('/stream/manifest.json'));
-if (!manPath) { console.error('no stream/manifest.json: not a streamed level'); process.exit(1); }
+const manPath = Object.keys(zip.files).find((f) => /\/stream\/manifest(?:-[a-f0-9]{12})?\.json$/.test(f));
+if (!manPath) { console.error('no stream manifest: not a streamed level'); process.exit(1); }
 const man = JSON.parse(await zip.file(manPath).async('string'));
-const root = manPath.replace(/stream\/manifest\.json$/, '');
+const root = manPath.slice(0, manPath.lastIndexOf('/stream/') + 1);
 const { W, H, mpp } = man.frame; const px = man.ground.cellPx;
 const cells = new Map();
 for (const key of man.ground.cells) {
@@ -42,9 +43,10 @@ for (const [key, c] of Object.entries(man.objects.cells)) {
       if (!Array.isArray(o.__b) || o.__b.length !== 6) stats.noBounds++;
       stats.kinds[o.__k] = (stats.kinds[o.__k] || 0) + 1;
       if (o.__k !== 'ground') continue;
-      const dae = await zip.file(o.shapeName.replace(/^\//, '')).async('string');
-      const m = /<float_array[^>]*id="Mesh1-position-array"[^>]*>([^<]*)</.exec(dae);
-      const v = m[1].trim().split(/\s+/).map(Number);
+      const shape = zip.file(o.shapeName.replace(/^\//, ''));
+      const v = o.shapeName.endsWith('.cdae')
+        ? readTile(await shape.async('uint8array')).meshes[0].positions
+        : /<float_array[^>]*id="Mesh1-position-array"[^>]*>([^<]*)</.exec(await shape.async('string'))[1].trim().split(/\s+/).map(Number);
       for (let i = 0; i < v.length; i += 3) {
         stats.vertices++;
         const x = v[i] + o.position[0]; const y = v[i + 1] + o.position[1]; const z = v[i + 2] + o.position[2];
@@ -79,4 +81,3 @@ console.log(JSON.stringify(stats, null, 1));
 if (process.argv.includes('--json')) fs.writeFileSync(process.argv[process.argv.indexOf('--json') + 1], JSON.stringify(stats, null, 1));
 const ok = stats.compared > 0 && stats.maxDiff < 0.02 && !stats.noBounds && !stats.missingCellFiles && terMax <= maxHeight / 65536 + 1e-3;
 console.log(ok ? 'PASS' : 'FAIL'); process.exit(ok ? 0 : 1);
-void daeBounds;

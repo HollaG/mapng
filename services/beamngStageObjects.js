@@ -1030,7 +1030,9 @@ export async function exportVegetation(ex) {
   // (BeamNG.Earth groundcover.lua:1-4): the level gets the GroundCover a terrain level gets, no grass clumps)
   const coverOnTerrain = !!options?.groundCoverOnTerrain;
   const groundCoverObjects = built('groundCover') && (!groundAsModels || coverOnTerrain) ? buildGroundCoverObjects(exportTerrainData, squareSize, includeTrees, biome) : [];
-  if (coverOnTerrain && built('groundCover')) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground cover: ${groundCoverObjects.length} GroundCover object(s) (${groundCoverObjects.map((g) => `${g.name} ${g.maxElements}`).join(', ')}) for the streamed level's hidden TerrainBlock, which carries the terrain layers they grow on; no grass clumps.`);
+  if (coverOnTerrain && !built('groundCover')) {
+    console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground cover disabled in What to build. Streamed grass uses the ground texture only.`);
+  } else if (coverOnTerrain && built('groundCover')) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground cover: ${groundCoverObjects.length} GroundCover object(s) (${groundCoverObjects.map((g) => `${g.name} ${g.maxElements}`).join(', ')}) for the streamed level's hidden TerrainBlock, which carries the terrain layers they grow on; no grass clumps.`);
   else if (groundAsModels && built('groundCover')) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground cover: no GroundCover objects (the ground is models; GroundCover grows on TerrainBlock layers only): its grass is placed as Forest clumps instead (below).`);
   const managedForestItemData = cloneManagedItemData(Array.from(forestPlacements.keys()), biome);
   // grass on models (services/grassClumps.js): the ground cover a terrain level gets, as Forest clumps. On by default

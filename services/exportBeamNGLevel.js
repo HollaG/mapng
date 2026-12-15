@@ -22,6 +22,7 @@ import {
   exportLevelData, exportLevelScript, exportPicturesAndReports, exportLevelAssets, exportCompress,
 } from './beamngStageLevelFiles.js';
 import { exportSceneTree } from './beamngStageScene.js';
+import { exportLevelMap } from './beamngStageLevelMap.js';
 
 /**
  * The six stages the export card shows (components/ui/StageLoader.vue), each
@@ -44,7 +45,9 @@ export async function exportBeamNGLevel(terrainData, center, options = {}) {
   // again from the download cache and exported, then the chunks merged into one level
   if (terrainData?.chunked && !Array.isArray(options.chunkCore)) return exportChunkedFromOverview(terrainData, center, options);
   // (a streamed level is a level built in pieces: services/streamPackage.js)
-  if (options.streamPackage && !Array.isArray(options.chunkCore)) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Streamed level: asked for, not made: this map is not built in pieces (only large maps are); the level is exported whole as usual.`);
+  if (options.streamPackage && !Array.isArray(options.chunkCore)) {
+    throw new Error('Streaming requires chunked terrain. Generate again with streaming enabled before exporting.');
+  }
   // Every module logs to the console (OSM, roads, bridges, buildings...); the
   // export keeps its share of that for export_report.txt.
   const jobLog = captureConsole();
@@ -173,6 +176,7 @@ async function runBeamNGLevelExport(terrainData, center, options, jobLog) {
   await exportFurniture(ex);
   await exportVegetation(ex);
   await exportBundledAssets(ex);
+  await exportLevelMap(ex);
   await exportLevelData(ex);
   await exportLevelScript(ex);
   exportPicturesAndReports(ex);

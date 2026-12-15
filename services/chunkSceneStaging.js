@@ -59,7 +59,7 @@ export function createChunkSceneStaging(scratch, putStream) {
     F[i * NF + 8] = num(o.drivability);
     U[i * NU] = idOf(materialIds, materialList, o.material);
     U[i * NU + 1] = idOf(chunkIds, chunkList, String(o.name).split('_c').at(-1));
-    U[i * NU + 2] = (o.oneWay === undefined ? 0 : 1) | (o.oneWay ? 2 : 0);
+    U[i * NU + 2] = (o.oneWay === undefined ? 0 : 1) | (o.oneWay ? 2 : 0) | (o.overObjects ? 4 : 0);
     F[i * NF + 9] = ref.offset;
     U[i * NU + 3] = idOf(fileIds, fileList, ref.file); U[i * NU + 4] = ref.length;
     return i;
@@ -131,7 +131,7 @@ export function createChunkSceneStaging(scratch, putStream) {
       const r = {
         o: {
           name: JSON.parse(scratch.read(ref)).name, material: materialList[U[i * NU]],
-          oneWay: flags & 1 ? !!(flags & 2) : undefined, drivability: Number.isNaN(dr) ? undefined : dr,
+          overObjects: !!(flags & 4), oneWay: flags & 1 ? !!(flags & 2) : undefined, drivability: Number.isNaN(dr) ? undefined : dr,
           nodes: [endOf(i, 0), endOf(i, 1)],
         },
         chunk: chunkList[U[i * NU + 1]], ref,

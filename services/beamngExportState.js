@@ -62,6 +62,7 @@ export const exportState = {
   // a chunk of a streamed level (services/streamPackage.js): its models are cut smaller (STREAM_GROUND_TILE,
   // STREAM_MODEL_TILE_M), since the game parses each new one on its main thread as the car reaches it
   streamedModels: false,
+  streamTerrainRoads: false,
 };
 
 // Streamed levels' model sizes. The game reads a model the first time it is shown, on its main thread, ~3 ms per

@@ -1541,6 +1541,7 @@ function* decalRoadSteps(terrainData, squareSize, opts = {}) {
           // floor: without overObjects a DecalRoad is projected onto the
           // terrain (the hill over a tunnel).
           if (!edgeBlend && (onStructure || bridges.approaches?.has(segIndex))) decal.overObjects = true;
+          if (bridgePart && decal.material === GLOBAL_DECAL_MATERIALS.asphalt) bridgePart.asphalt = true;
           // (the road it belongs to, for the structure checks; not serialized)
           Object.defineProperty(decal, '__owner', { value: segIndex, enumerable: false });
           splineGroup.__items.push(decal);

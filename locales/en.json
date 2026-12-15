@@ -716,8 +716,13 @@
       "viewDistanceShort": "How far the game draws the level.",
       "bundleOsm": "Include the map data for bug reports",
       "bundleOsmHint": "Puts the map data the level was built from into it (a few MB the game never reads), so a bug report can be rebuilt on exactly the same data.",
+      "levelMap": "In-game map with search and routing",
+      "levelMapHint": "Replaces the game's M map in this level with the level's own map: its pictures and roads everywhere (also where a streamed level has not loaded yet), search for streets, fuel, charging and bus stops, and GPS routes that drive the game's arrows. Prepared now and kept in the level (a few MB of pictures); nothing is downloaded in the game. After BeamNG.Earth's map.",
       "groundModels": "Ground as models (experimental)",
       "groundModelsHint": "The ground as 3D models instead of BeamNG's terrain, so a level can be any shape. It loads slower, and the terrain editor does not work on it.",
+      "streamNeedsChunks": "Streaming requires terrain generated in chunks. Enable streaming and generate again. For a single square, use more than 2048 pixels per side, no rotation and no uploaded elevation.",
+      "streamTerrainRoads": "Draw roads on terrain (experimental)",
+      "streamTerrainRoadsHint": "Tests whether projecting ordinary roads onto terrain reduces stutter. Bridges and tunnels keep their own surfaces.",
       "streamPackage": "Streamed level (experimental)",
       "streamPackageHint": "The level's content is loaded round the car as you drive instead of all at once, so a whole city fits in the game. Needs a level built in pieces. The streamer comes inside the level's zip. Not yet tested in the game: see docs/streaming/README.md.",
       "buildingTextures": "Building textures",
@@ -1509,6 +1514,7 @@
     "otherSettings": "Other settings",
     "otherSettingsValue": "{n} more, under Fine-tuning",
     "bundleOsm": "Include the map data for bug reports",
+    "levelMap": "In-game map with search and routing",
     "tiles": "Tiles",
     "tilesValue": "{n} tiles",
     "road": "Road",
@@ -1717,7 +1723,8 @@
     "curbHeight": "Curb height",
     "curbHeight_low": "Low (8 cm)",
     "curbHeight_flush": "Flush (3 cm)",
-    "bundleOsm": "Include the map data for bug reports"
+    "bundleOsm": "Include the map data for bug reports",
+    "levelMap": "In-game map with search and routing"
   },
   "spawnPoints": {
     "title": "Spawn & quicktravel points",

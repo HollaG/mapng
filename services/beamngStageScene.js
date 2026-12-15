@@ -354,7 +354,12 @@ export async function exportSceneTree(ex) {
       });
     }
     const terrainDefs = new Map(Object.values(pbrResult?.materialDefs || {}).filter((d) => d?.internalName).map((d) => [d.internalName, d]));
-    zip.file(`${base}/${GROUND_MODEL_DIR}/main.materials.json`, JSON.stringify(groundModelMaterialDefs(levelName, groundModels.groundModels, terrainDefs, worldSize), null, 2));
+    const materials = groundModelMaterialDefs(levelName, groundModels.groundModels, terrainDefs, worldSize, !!options?.groundCoverOnTerrain);
+    zip.file(`${base}/${GROUND_MODEL_DIR}/main.materials.json`, JSON.stringify(materials, null, 2));
+    if (options?.groundCoverOnTerrain) {
+      const detailed = Object.values(materials).filter(m => m.Stages[0].detailMap).map(m => m.name);
+      console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Streamed grass colour detail: ${detailed.join(', ') || 'no matching detail textures'}; ${groundCoverObjects.length} GroundCover objects.`);
+    }
     console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Ground models written: ${groundModels.tiles.length} TSStatic(s) in level_objects; the TerrainBlock is only the small flat anchor at ${groundAnchorPosition(ex.spawnPosition).map((v) => v.toFixed(1)).join(', ')} (${GROUND_ANCHOR_DEPTH_M} m under the spawn).`);
   }
 

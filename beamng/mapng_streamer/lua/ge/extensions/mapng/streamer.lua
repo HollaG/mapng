@@ -7,7 +7,7 @@
 -- mod/beamng_earth/lua/ge/extensions/beamngEarth/):
 --  * Ground physics: the level's TerrainBlock is a hidden physics block (terrain.lua:5-9: setRenderEnabled(false), a
 --    render-disabled block stays collidable) that follows the car. Its .ter is composed here from the package's height
---    cells and swapped in by terrainFile + postApply (terrain.lua:589-631: ~11 ms for 512², collision follows next
+--    cells and swapped in by terrainFile + postApply (terrain.lua:589-631: ~11 ms for 512Â², collision follows next
 --    frame with no be:reloadCollision; a new file name each time, the engine skips a name it already has).
 --  * The drawn ground: MapNG's ground models (TSStatic, collisionType None, as farfield.lua:449-466).
 --  * Objects as TSStatic (roads.lua:864-889: setField, setPosition, registerObject(''), group:addObject; 'dynamic'
@@ -34,7 +34,7 @@ local gcpace = require('mapng/gcpace')     -- Lua garbage collection pacing (Bea
 local LOG = 'mapngStreamer'
 local function log_(level, msg) if log then log(level, LOG, msg) else print(LOG .. ': ' .. msg) end end
 
--- ── settings (mapng_streamer.set(name, value); the manifest's radii, then settings.json beside it, override) ──
+-- â”€â”€ settings (mapng_streamer.set(name, value); the manifest's radii, then settings.json beside it, override) â”€â”€
 M.cfg = {
   budgetMs = 2.0,          -- streaming work a frame while driving (governor.lua DEFAULT_TARGET_MS)
   loadingBudgetMs = 8.0,   -- ... while the stream fills or the car stands (governor.lua LOADING_TARGET_MS)
@@ -83,6 +83,10 @@ M.cfg = {
   -- The engine pays for some of our work in its own tick, after the Lua (unseen by the budget above): a shape's first
   -- load (BeamNG.Earth trees.lua:1305-1313: 75-255 ms a frame of new shapes, so NEW_SHAPES_PER_FRAME = 2) and every
   -- Forest item made or removed (trees.lua:128-132: ~0.5 us for each item in the level of every shape touched).
+  -- The engine can spend seconds after a batch of 100+ removals, outside the Lua clock.
+  deletesPerFrame = 24,
+  movingBatch = 8,         -- cap each queue independently so deletes cannot starve creates
+  renderLimitMs = 33,      -- after a slow render, leave one frame free of ordinary scene changes
   newShapesPerFrame = 1,   -- TSStatic shapes (DAE) never shown before this session, a frame (3 while filling)
   forestItemsPerFrame = 250, -- Forest items made or removed a frame (trees.lua PER_FRAME)
   forestNewTypesPerFrame = 2,
@@ -90,9 +94,10 @@ M.cfg = {
   -- before it (the engine's tick that ran long followed that Lua), or 'nothing' (then the hitch is not ours).
   -- Load radius caps (m) over the package's radii, by kind: the roads fade out by 400 m (the export's distanceFade 250 +
   -- 150) but were made out to 1.5 km, ~8,600 DecalRoads in Holland Village; BeamNG.Earth makes its road chunks within
-  -- 640 m and drops them at 960 m (roads.lua; lod-research.md §2). The road graph still reads every road (the cells
+  -- 640 m and drops them at 960 m (roads.lua; lod-research.md Â§2). The road graph still reads every road (the cells
   -- are read to the largest radius).
   radiusCaps = { road = 700 },
+  decalRoadRadiusM = 450,
   hitchMs = 100,
   -- The engine's deferred work for what we made (BeamNG.Earth governor.lua:56-62, 426-436: new shapes, materials and
   -- textures cost the NEXT frame's engine "Ticking" 50-250 ms, unseen by the Lua budget): each frame's Ticking beyond
@@ -148,7 +153,7 @@ local function newClock()
   return function() return (os.clock() - t0) * 1000 end
 end
 
--- ── files ────────────────────────────────────────────────────────────────────
+-- â”€â”€ files â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 -- A file's bytes, binary-safe: io.open 'rb' first (the game's readFile opens text mode: baretrees.lua:430-444).
 local function readBin(path)
@@ -167,7 +172,7 @@ local function decodeJson(text)
   return require('json').decode(text)
 end
 
--- ── groups ───────────────────────────────────────────────────────────────────
+-- â”€â”€ groups â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function group(name)
   local g = scenetree.findObject(name)
@@ -180,7 +185,7 @@ local function group(name)
   return g
 end
 
--- ── the physics block ────────────────────────────────────────────────────────
+-- â”€â”€ the physics block â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function findBlock()
   local tb = scenetree.findObject('theTerrain')
@@ -270,7 +275,7 @@ local function composeNow(gx0, gy0)
   return swapBlock(job)
 end
 
--- ── spawning ─────────────────────────────────────────────────────────────────
+-- â”€â”€ spawning â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function setFields(o, rec, override)
   for k, v in pairs(rec) do
@@ -344,7 +349,7 @@ local function despawn(id)
   if o then o:delete() end
 end
 
--- ── collision rebuilds (roads.lua 89-104) ───────────────────────────────────
+-- â”€â”€ collision rebuilds (roads.lua 89-104) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function wantReload(urgent, deleteOnly)
   S.reload.pending = true
@@ -366,7 +371,7 @@ local function maybeReload()
   r.pending, r.urgent, r.changed, r.last = false, false, false, t
 end
 
--- ── forest (trees.lua) ──────────────────────────────────────────────────────
+-- â”€â”€ forest (trees.lua) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function forestFromPool()
   local f = table.remove(S.forestPool)
@@ -501,11 +506,15 @@ local function forestDrop(fc)
   else forestClear(fc, 0) end
 end
 
--- ── the level's state ───────────────────────────────────────────────────────
+-- â”€â”€ the level's state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function radius(kind)
   local r = M.radii[kind] or M.radii.other or { load = 1000 }
   return r
+end
+
+local function loadRadius(rec)
+  return core.loadRadius(rec, radius(rec.__k).load, M.cfg.decalRoadRadiusM)
 end
 
 local function loadManifest(levelName)
@@ -518,6 +527,33 @@ local function loadManifest(levelName)
 end
 
 local rebuildGrass     -- (defined with the grass below; start calls it)
+-- A reversible draw-distance trial. Keep the road, sidewalk and forest
+-- settings, and never increase a smaller radius selected by the exporter.
+local nearLimits = { light = 240, prop = 450, building = 1250, wire = 600, water = 1600, ground = 1850, bridge = 1750 }
+function M.near(enabled)
+  if not S or type(enabled) ~= 'boolean' then return false end
+  if S.test then return 'Finish the parked probe first' end
+  if enabled and not S.savedLoads then
+    S.savedLoads = {}
+    for kind, limit in pairs(nearLimits) do
+      local r = M.radii[kind]
+      if r and r.load then
+        S.savedLoads[kind] = r.load
+        r.load = math.min(r.load, math.max(limit, r.collide or 0))
+      end
+    end
+  elseif not enabled and S.savedLoads then
+    for kind, load in pairs(S.savedLoads) do M.radii[kind].load = load end
+    S.savedLoads = nil
+  end
+  S.lastCheck = -1e9
+  -- Apply the selected distances once without the drive-away buffer.
+  -- Otherwise switching back leaves a ring of the previous profile alive.
+  S.trimScenery = true
+  log_('I', 'shorter scenery distances: ' .. tostring(enabled))
+  return true
+end
+
 local function start(levelName)
   gcpace.reset()        -- (the level's load ran full collections of its own: estimate afresh, as BeamNG.Earth core.lua:3673)
   local t0 = now()
@@ -561,6 +597,7 @@ local function start(levelName)
       for k, v in pairs(u.radii or {}) do M.radii[k] = v end
     end
   end
+  if man.nearScenery == true then M.near(true) end
   -- (the driving side for the graph's lanes: the level's roadRules, rightHandDrive meaning traffic on the left, as
   -- BeamNG.Earth passes it to its lanes: navgraph.lua:157-160, 299)
   do
@@ -587,12 +624,14 @@ local function start(levelName)
     else log_('W', 'forest warm-up: ' .. tostring(nW)) end
   end
   tWarm = now() - tWarm
+  log_('I', 'moving batch ' .. M.cfg.movingBatch .. ' per queue, render recovery above ' .. M.cfg.renderLimitMs .. ' ms')
+  log_('I', 'active extension mapng_streamer, manifest ' .. levelName .. '/stream/manifest.json, road radius ' .. tostring(radius('road').load) .. ' m, DecalRoad cap ' .. tostring(M.cfg.decalRoadRadiusM) .. ' m')
   log_('I', string.format('start took %.2f s: manifest %.2f s, grass %.2f s, forest warm-up %.2f s', now() - t0, tManifest, tGrass, tWarm))
   log_('I', string.format('streamed level %s: %d ground cells, %d object cells, block %d samples at %.2f m', levelName,
     #(man.ground.cells or {}), (function() local n = 0; for _ in pairs(man.objects.cells) do n = n + 1 end; return n end)(), fr.blockPx, fr.mpp))
 end
 
--- ── the focus (the car, else the camera) ─────────────────────────────────────
+-- â”€â”€ the focus (the car, else the camera) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function focus()
   local veh = getPlayerVehicle and getPlayerVehicle(0)
@@ -607,9 +646,9 @@ local function focus()
   return 0, 0, 0, 0, 0, 0
 end
 
--- ── what is wanted (every checkEveryS) ──────────────────────────────────────
+-- â”€â”€ what is wanted (every checkEveryS) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-local function plan(x, y, speed)
+local function planCells(x, y)
   local maxR = 0
   for _, r in pairs(M.radii) do if r.load and r.load > maxR then maxR = r.load end end
   local near = core.cellsNear(S.fr, S.man.objects.cells, x, y, maxR, S.maxExt)
@@ -623,34 +662,63 @@ local function plan(x, y, speed)
     if not near[key] and not c.dropping then
       for _, e in ipairs(c.recs) do
         e.dropped = true; e.queued = false
-        if e.id and not e.deleting then e.deleting = true; S.deleteQ[#S.deleteQ + 1] = e end
+        if e.id and not e.deleting and not (M.cfg.pauseRoads and e.rec.__k == 'road') then e.deleting = true; S.deleteQ[#S.deleteQ + 1] = e end
       end
       c.dropping = true
     end
   end
+end
+
+local function planObjects(x, y, speed, group, vx, vy)
   -- objects to make / delete / turn solid
-  local create = {}
-  for key, c in pairs(S.cellRecs) do
+  local create = S.createQ
+  local previous = #create
+  for _, c in pairs(S.cellRecs) do
     if not c.dropping then
-      for _, e in ipairs(c.recs) do
-        local r = radius(e.rec.__k)
-        local d = core.objDist(e.rec, x, y)
-        local want = core.wantLoaded(d, r.load, e.id ~= nil)
-        if want and not e.id and not e.queued then e.queued = true; e.d = d; create[#create + 1] = e
-        elseif not want and e.id and not e.deleting then e.deleting = true; S.deleteQ[#S.deleteQ + 1] = e end
-        if e.id and not e.deleting and COLLIDERS[e.rec.class] and r.collide then
-          local cr = core.collideRadius(r.collide, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
-          local solid = core.wantLoaded(d, cr, e.solid)
-          if solid ~= (e.solid or false) then
-            e.solidWant = solid; e.d = d
-            if not e.solidQueued then e.solidQueued = true; S.solidQ[#S.solidQ + 1] = e end
+      for _, g in ipairs(c.groups) do
+        if g.kind == 'road' and (M.cfg.pauseRoads or group == 'models') then goto nextGroup end
+        if group == 'roads' and g.kind ~= 'road' then goto nextGroup end
+        local r = radius(g.kind)
+        if not core.needsScan(g, x, y, r.load) then goto nextGroup end
+        local cr = core.collideRadius(r.collide, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
+        g.live = false
+        for _, e in ipairs(g.entries) do
+          if group == 'models' and e.rec.class ~= 'TSStatic' then
+            if e.id or e.queued then g.live = true end
+            goto skip
           end
+          local d = core.objDist(e.rec, x, y)
+          local trim = S.trimScenery and nearLimits[g.kind] ~= nil
+          local want = core.wantLoaded(d, core.loadRadius(e.rec, r.load, M.cfg.decalRoadRadiusM), e.id ~= nil and not trim)
+          if trim then e.trim = not want and e.id ~= nil end
+          if want and not e.id and not e.queued then
+            e.queued = true; e.d = d; create[#create + 1] = e
+          elseif not want and e.id and not e.deleting then
+            e.deleting = true; S.deleteQ[#S.deleteQ + 1] = e
+          end
+          if e.id or e.queued then g.live = true end
+          if not group and e.id and not e.deleting and COLLIDERS[e.rec.class] and cr then
+            local solid = core.wantLoaded(d, cr, e.solid)
+            if solid ~= (e.solid or false) then
+              e.solidWant = solid; e.d = d
+              if not e.solidQueued then e.solidQueued = true; S.solidQ[#S.solidQ + 1] = e end
+            end
+          end
+          ::skip::
         end
+        ::nextGroup::
       end
     end
   end
-  core.byDistance(create)
-  for _, e in ipairs(create) do S.createQ[#S.createQ + 1] = e end
+  if not group and speed >= 1 then
+    core.orderCreates(create, x, y, vx, vy)
+  elseif #create > previous or S.wasMoving then
+    core.orderCreates(create, x, y, 0, 0)
+  end
+  S.wasMoving = speed >= 1
+end
+
+local function planForest(x, y, speed)
   -- forest cells (trees, props: 512 m cells) and grass cells (128 m: manifest.grass), each a layer of its own
   local fr = radius('forest')
   local cr = core.collideRadius(fr.collide or 0, speed, M.cfg.collideLeadS, M.cfg.collideCapM)
@@ -687,16 +755,21 @@ local function plan(x, y, speed)
   end
 end
 
--- ── a frame's work ───────────────────────────────────────────────────────────
+-- â”€â”€ a frame's work â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function work(budgetMs, x, y, speed)
   local clock = newClock()
   local deadline = budgetMs
-  -- deletes first (cheap), then the block job, then reads, solids, creates, forest
-  while #S.deleteQ > 0 and clock() < deadline do
+  local moving = speed >= 1
+  local rest = moving and S.renderRest
+  local deleteCap = moving and math.min(M.cfg.deletesPerFrame, M.cfg.movingBatch) or M.cfg.deletesPerFrame
+  -- Recheck delayed removals when the car turns back before the queue drains.
+  while not rest and #S.deleteQ > 0 and S.fw.deleted < deleteCap and clock() < deadline do
     local e = table.remove(S.deleteQ)
     e.deleting = false
-    if e.id then
+    local keepBuffer = not e.trim
+    e.trim = nil
+    if not (M.cfg.pauseRoads and e.rec.__k == 'road') and e.id and (e.dropped or not core.wantLoaded(core.objDist(e.rec, x, y), loadRadius(e.rec), keepBuffer)) then
       despawn(e.id); e.id = nil; e.queued = false; S.stats.deleted = S.stats.deleted + 1; S.stats.objects = S.stats.objects - 1
       S.fw.deleted = S.fw.deleted + 1
       if e.rec.class == 'DecalRoad' then S.roadsChanged = true end
@@ -712,11 +785,11 @@ local function work(budgetMs, x, y, speed)
     end
   end
   -- the block (one cell a step)
-  if S.job then
+  if not S.probe and S.job then
     while clock() < deadline do
       if S.job:step(M.cfg.composeRows) then
         S.stats.composeMs = (S.stats.composeMs or 0)
-        swapBlock(S.job); S.job = nil; break
+        swapBlock(S.job); S.job = nil; return
       end
     end
   end
@@ -727,9 +800,7 @@ local function work(budgetMs, x, y, speed)
     local text = readFile(S.man.objects.dir .. 'o_' .. key .. '.ndjson')
     local recs, bad = core.decodeLines(text, decodeJson)
     if bad > 0 then S.errors = S.errors + bad end
-    local list = {}
-    for i, rec in ipairs(recs) do list[i] = { rec = rec } end
-    S.cellRecs[key] = { recs = list }
+    S.cellRecs[key] = core.indexCell(recs)
     S.fw.cellsRead = S.fw.cellsRead + 1
     S.lastCheck = -1e9          -- plan again now that they are known
     break
@@ -747,16 +818,25 @@ local function work(budgetMs, x, y, speed)
     end
     e.solidWant = nil
   end
+  -- Keep terrain, cell reads and collision changes available during render recovery.
+  if rest then
+    S.stats.renderRests = (S.stats.renderRests or 0) + 1
+    return
+  end
+  local created = 0
   -- creates, nearest first; a TSStatic whose shape was never shown this session waits for a frame with room for a
   -- new shape (its load is paid in the engine's tick: trees.lua:1305-1313)
   local newCap = S.filling and 3 * M.cfg.newShapesPerFrame or M.cfg.newShapesPerFrame
   local i, kept = 1, {}
-  while i <= #S.createQ and clock() < deadline do
+  while i <= #S.createQ and (not moving or created < M.cfg.movingBatch) and clock() < deadline do
     local e = S.createQ[i]; i = i + 1
-    if e.queued and not e.id and not e.dropped then
+    if M.cfg.pauseRoads and e.rec.__k == 'road' then e.queued = false
+    elseif e.queued and not e.id and not e.dropped then
       local shape = e.rec.class == 'TSStatic' and e.rec.shapeName or nil
       local isNew = shape and not S.shapesSeen[shape]
-      if isNew and #S.fw.newShapes >= newCap then
+      if not core.wantLoaded(core.objDist(e.rec, x, y), loadRadius(e.rec), false) then
+        e.queued = false
+      elseif isNew and #S.fw.newShapes >= newCap then
         kept[#kept + 1] = e
       else
         local r = radius(e.rec.__k)
@@ -766,6 +846,7 @@ local function work(budgetMs, x, y, speed)
         end
         local ok, id = pcall(spawn, e.rec, solid)
         if ok and id then
+          created = created + 1
           e.id = id; e.solid = solid and collisionFor(e.rec, true) ~= 'None'
           S.stats.made = S.stats.made + 1; S.stats.objects = S.stats.objects + 1
           local tag = e.rec.class == 'TSStatic' and (e.rec.__k or 'static') or e.rec.class
@@ -788,11 +869,12 @@ local function work(budgetMs, x, y, speed)
     for k = i, #S.createQ do kept[#kept + 1] = S.createQ[k] end
     S.createQ = kept
   end
+  if S.probe and S.probe ~= 'forest' then return end
   -- forest: drop, then fill the nearest unfilled
   for key, fc in pairs(S.forestCells) do
     if fc.drop then forestDrop(fc); S.forestCells[key] = nil end
   end
-  local itemRoom = M.cfg.forestItemsPerFrame
+  local itemRoom = clock() < deadline and M.cfg.forestItemsPerFrame or 0
   while #S.forestDropping > 0 and itemRoom > 0 do
     local n, done = forestClear(S.forestDropping[1], itemRoom)
     itemRoom = itemRoom - n
@@ -819,12 +901,12 @@ local function work(budgetMs, x, y, speed)
   S.stats.lastWorkMs = clock()
 end
 
--- ── navgraph (navgraph.lua) ─────────────────────────────────────────────────
+-- â”€â”€ navgraph (navgraph.lua) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
--- every record of the object cells read so far (the graph's window lies inside them: their reach is the largest radius)
+-- Drivable records from the object cells read so far (the graph's window lies inside them: their reach is the largest radius)
 local function allRecs()
   return coroutine.wrap(function()
-    for _, c in pairs(S.cellRecs) do for _, e in ipairs(c.recs) do coroutine.yield(e.rec) end end
+    for _, c in pairs(S.cellRecs) do for _, rec in ipairs(c.nav) do coroutine.yield(rec) end end
   end)
 end
 
@@ -871,7 +953,7 @@ end
 
 -- Each frame: start a graph when the car is navMoveM from the last one's middle (and the cells near it are read), work
 -- on it within the budget, hand it over when done.
--- ── traffic (BeamNG.Earth navgraph.lua) ─────────────────────────────────────
+-- â”€â”€ traffic (BeamNG.Earth navgraph.lua) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 -- The player's traffic choice, held from level start until our first graph (module level: it is taken before S).
 local heldTraffic = nil   -- { opts = freeroam's options table, v = their values, choice = { traffic, police, amount } }
@@ -880,8 +962,7 @@ local function holdTraffic()
   local fr = rawget(_G, 'freeroam_freeroam')
   local o = fr and fr.spawningOptionsHelper
   if type(o) ~= 'table' then
-    -- (the game's traffic then spawns at level start over a level with no roads yet: 400 s of the loading screen in
-    -- game 0.40.6, 2026-12-12, where the level setup moved to freeroam_freeroamConfigurator)
+    -- The helper exists in 0.40.6, but the freeroam extension may not yet be ready.
     log_('W', 'traffic not held: freeroam_freeroam.spawningOptionsHelper not found (' .. (fr and 'freeroam loaded' or 'no freeroam_freeroam') .. '); turn traffic off before loading a streamed level')
     return
   end
@@ -956,7 +1037,7 @@ local function maybeNavgraph(x, y, deadline, clock)
   j.ms = j.ms + (clock() - t0)
 end
 
--- ── grass: the level's GroundCover made again (BeamNG.Earth groundcover.lua M.rebuild, fieldsFor) ─────────────
+-- â”€â”€ grass: the level's GroundCover made again (BeamNG.Earth groundcover.lua M.rebuild, fieldsFor) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local GC_SKIP = { name = true, class = true, persistentId = true, __parent = true, Types = true, internalName = true, canSave = true }
 -- Every GroundCover the manifest lists deleted and made again from its definition, its element count times
@@ -991,7 +1072,7 @@ function rebuildGrass()
   return made
 end
 
--- ── rebase: translation only (rebase.lua:99-110), off by default ──────────────
+-- â”€â”€ rebase: translation only (rebase.lua:99-110), off by default â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function rebase(x, y)
   local c = S.fr.objCellM
@@ -1023,7 +1104,7 @@ if recovery then local d = recovery.recoveryPoints; if d and d.head and d.tail t
   wantReload(true)
 end
 
--- ── hooks ────────────────────────────────────────────────────────────────────
+-- â”€â”€ hooks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 local function levelNameNow()
   if core_levels and getMissionFilename then
@@ -1065,29 +1146,58 @@ end
 -- The frame is timed with our own hptimer between two onUpdates, as BeamNG.Earth does (core.lua:952, 3271, 3296), not
 -- with dtReal (in game 2026-12-10: a stuttering drive logged no frame over 150 ms by dtReal).
 local frameTimer = nil
+local trackedPhases = { 'FramePresent', 'RenderMisc', 'PhysicsAndVLUA', 'RenderShadows' }
 local function summary(sm)
+  local phases = {}
+  for _, key in ipairs(trackedPhases) do
+    if sm.times and sm.times[key] then
+      phases[#phases + 1] = string.format(', %s %.1f ms', key, sm.times[key] / sm.n)
+    end
+  end
+  local traffic = rawget(_G, 'gameplay_traffic')
+  local active = 'unknown'
+  if traffic and traffic.getNumOfTraffic then
+    local ok, count = pcall(traffic.getNumOfTraffic, true)
+    if ok then active = tostring(count) end
+  end
   local w = sm.work
-  log_('I', string.format('last %.0f s: %d frames, worst %.0f ms, %d over 33 ms, %d over 50 ms, %d over 100 ms; made %d, deleted %d, new shapes %d, forest +%d -%d, swaps %d, reloads %d, road graphs %d; Lua worst %.1f ms; engine Ticking worst %.0f ms, %.0f ms over %g charged as debt',
+  local label = S.probe and ('probe ' .. S.probe .. ' ') or ''
+  log_('I', label .. string.format('last %.0f s: %d frames, worst %.0f ms, %d over 33 ms, %d over 50 ms, %d over 100 ms; made %d, deleted %d, new shapes %d, forest +%d -%d, swaps %d, reloads %d, road graphs %d; Lua worst %.1f ms; engine Ticking worst %.0f ms, %.0f ms over %g charged as debt; Render worst %.0f ms, recovery frames %d total, queued +%d -%d',
     sm.s, sm.n, sm.worst, sm.o33, sm.o50, sm.o100, w.made, w.deleted, w.shapes, w.fm, w.fr, w.swaps, w.reloads, w.navs, sm.luaWorst,
-    sm.tickWorst or 0, sm.debt or 0, M.cfg.engineFreeMs))
+    sm.tickWorst or 0, sm.debt or 0, M.cfg.engineFreeMs, sm.renderWorst, S.stats.renderRests or 0, #S.createQ, #S.deleteQ)
+    .. string.format('; %.1f fps, mean streamer %.1f ms', sm.n / sm.s, sm.luaTotal / sm.n)
+    .. (sm.renderSamples and string.format(', mean Render %.1f ms', sm.renderTotal / sm.renderSamples) or '')
+    .. string.format('; traffic %s, scenery %s, frames <=25ms %.0f%%', active, S.savedLoads and 'near' or 'full', 100 * (sm.fast or 0) / sm.n)
+    .. table.concat(phases)
+    .. (sm.sim and string.format('; sim %.2f s / %.2f s wall (%.0f%%), %.2f s with zero sim delta', sm.sim, sm.s, 100 * sm.sim / sm.s, sm.zero or 0) or ''))
 end
 local function newSummary() return { s = 0, n = 0, worst = 0, o33 = 0, o50 = 0, o100 = 0, luaWorst = 0, work = { made = 0, deleted = 0, shapes = 0, fm = 0, fr = 0, swaps = 0, reloads = 0, navs = 0 } } end
 
 -- The engine's own split of the last frame (CPU phases, ms), its largest few as text: Engine.Debug.
 -- getLastPerformanceMetrics, as BeamNG.Earth reads it (frameprofile.lua:2, 52-56; its phase names: 9-14).
 local perfScratch = {}
-local function engineSplit()
+local function engineMetrics()
   local eng = rawget(_G, 'Engine')
   local dbg = eng and eng.Debug
   if not (dbg and dbg.getLastPerformanceMetrics) then return nil end
   for k in pairs(perfScratch) do perfScratch[k] = nil end
   local ok, ret = pcall(dbg.getLastPerformanceMetrics, perfScratch)
   if not ok then return nil end
-  local t = type(ret) == 'table' and ret or perfScratch
+  return type(ret) == 'table' and ret or perfScratch
+end
+
+local phases = {
+  Ticking = true, Lua = true, LuaGC = true, LuaPre = true, PreRender = true, Render = true,
+  RenderShadows = true, RenderReflections = true, RenderMisc = true, FramePresent = true,
+  PostRender = true, TextureCooker = true, PhysicsAndVLUA = true, AssetSystem = true,
+}
+local function engineSplit(t)
+  if not t then return nil end
   local list = {}
   for name, v in pairs(t) do
     v = tonumber(v)
-    if type(name) == 'string' and v and v >= 5 then list[#list + 1] = { name, v } end
+    -- The metrics table includes memory in bytes. Only rank known CPU phases (frameprofile.lua).
+    if phases[name] and v and v >= 5 then list[#list + 1] = { name, v } end
   end
   table.sort(list, function(a, b) return a[2] > b[2] end)
   local parts = {}
@@ -1095,20 +1205,7 @@ local function engineSplit()
   return #parts > 0 and table.concat(parts, ', ') or 'none over 5 ms'
 end
 
--- The last frame's engine "Ticking" (ms), as BeamNG.Earth reads it (core.lua:3215-3219); nil without the metrics.
-local tickScratch = {}
-local function engineTickMs()
-  local eng = rawget(_G, 'Engine')
-  local dbg = eng and eng.Debug
-  if not (dbg and dbg.getLastPerformanceMetrics) then return nil end
-  for k in pairs(tickScratch) do tickScratch[k] = nil end
-  local ok, ret = pcall(dbg.getLastPerformanceMetrics, tickScratch)
-  if not ok then return nil end
-  local t = type(ret) == 'table' and ret or tickScratch
-  return tonumber(t.Ticking)
-end
-
-local function noteFrame(dtReal)
+local function noteFrame(dtReal, dtSim)
   local prev = S.fw
   S.fw = newFrameWork()
   -- (the level's first frame: the timer last ran in the level before, and measured the gap between the two, in game
@@ -1128,10 +1225,14 @@ local function noteFrame(dtReal)
   end
   local ms = frameTimer and frameTimer:stopAndReset() or (dtReal or 0) * 1000
   S.stats.framesTimed = S.stats.framesTimed + 1
-  local tick = engineTickMs()
+  local metrics = engineMetrics()
+  local tick = metrics and tonumber(metrics.Ticking)
+  local render = metrics and tonumber(metrics.Render) or 0
   -- (charged only after a frame that made or removed something: the engine's tick then pays for our work; a quiet
   -- frame's tick is the engine's own and must not hold the streaming back)
   local ours = prev.deleted > 0 or prev.forestMade > 0 or prev.forestRemoved > 0 or next(prev.made) ~= nil or prev.swapMs ~= nil
+  -- Render includes other work, so avoid accumulating debt or adding overlapping shadow times.
+  S.renderRest = ours and render > M.cfg.renderLimitMs
   if tick and ours then
     local d = tick - M.cfg.engineFreeMs
     if d > 0 then
@@ -1143,11 +1244,42 @@ local function noteFrame(dtReal)
   -- the summary
   local sm = S.summary or newSummary(); S.summary = sm
   sm.s, sm.n = sm.s + ms / 1000, sm.n + 1
+  sm.luaTotal = (sm.luaTotal or 0) + prev.luaMs
+  if ms <= 25 then sm.fast = (sm.fast or 0) + 1 end
+  if metrics then
+    sm.times = sm.times or {}
+    for _, key in ipairs(trackedPhases) do
+      local v = tonumber(metrics[key])
+      if v then sm.times[key] = (sm.times[key] or 0) + v end
+    end
+  end
+  if metrics and tonumber(metrics.Render) then
+    sm.renderSamples = (sm.renderSamples or 0) + 1
+    sm.renderTotal = (sm.renderTotal or 0) + render
+  end
+  -- Compare game time with the measured wall clock. dtReal can be capped
+  -- after a hitch. Report zero deltas separately so pauses are visible.
+  if type(dtSim) == 'number' then
+    sm.sim = (sm.sim or 0) + dtSim
+    if dtSim == 0 then sm.zero = (sm.zero or 0) + ms / 1000 end
+    local sample = S.simSample or { wall = 0, sim = 0, frames = 0 }
+    S.simSample = sample
+    sample.wall = sample.wall + ms / 1000
+    sample.sim = sample.sim + dtSim
+    sample.frames = sample.frames + 1
+    if sample.wall >= 1 then
+      if sample.sim > 0 and sample.sim < 0.9 * sample.wall then
+        log_('I', string.format('sim speed %.0f%% at %.1f fps over %.2f s', 100 * sample.sim / sample.wall, sample.frames / sample.wall, sample.wall))
+      end
+      S.simSample = nil
+    end
+  end
   if ms > sm.worst then sm.worst = ms end
   if ms > 33 then sm.o33 = sm.o33 + 1 end
   if ms > 50 then sm.o50 = sm.o50 + 1 end
   if ms > 100 then sm.o100 = sm.o100 + 1 end
   if prev.luaMs > sm.luaWorst then sm.luaWorst = prev.luaMs end
+  sm.renderWorst = math.max(sm.renderWorst or 0, render)
   if tick and tick > (sm.tickWorst or 0) then sm.tickWorst = tick end
   if tick and ours and tick > M.cfg.engineFreeMs then sm.debt = (sm.debt or 0) + tick - M.cfg.engineFreeMs end
   local w = sm.work
@@ -1156,16 +1288,17 @@ local function noteFrame(dtReal)
   if prev.swapMs then w.swaps = w.swaps + 1 end
   if prev.reloadMs then w.reloads = w.reloads + 1 end
   if prev.navMs then w.navs = w.navs + 1 end
-  if sm.s >= M.cfg.summaryS then summary(sm); S.summary = newSummary() end
+  if not S.probe and sm.s >= M.cfg.summaryS then summary(sm); S.summary = newSummary() end
   if ms < M.cfg.hitchMs then return end
   S.stats.hitches = S.stats.hitches + 1
   if ms > S.stats.hitchMaxMs then S.stats.hitchMaxMs = ms end
   local veh = getPlayerVehicle and getPlayerVehicle(0)
   local v = veh and veh.getVelocity and veh:getVelocity()
   local kmh = v and math.sqrt(v.x * v.x + v.y * v.y) * 3.6 or 0
-  local split = engineSplit()
+  local split = engineSplit(metrics)
   local text = string.format('hitch %.0f ms at %.0f km/h after: %s', ms, kmh, frameWorkText(prev))
   if split then text = text .. '; engine: ' .. split end
+  if S.probe then text = text .. '; probe ' .. S.probe end
   -- (the game's full Lua collection in this frame: the heap fell since our last update, gcpace.lua)
   if S.heapEnd then
     local kb = collectgarbage('count')
@@ -1178,12 +1311,91 @@ local function noteFrame(dtReal)
   log_('W', text)
 end
 
-function M.onUpdate(dtReal)
+-- A parked diagnostic. Replay the same 400 m out-and-back loading path without
+-- moving the vehicle, changing terrain, rebuilding collision or updating traffic.
+local probeGroups = { 'forest', 'roads', 'models' }
+
+local function probePhase(group)
+  -- Discard outstanding requests, not the live objects. Replan from live IDs
+  -- on the next pass so a backlog cannot leak into the following measurement.
+  if not group and not S.probe then S.test = nil; return end
+  for _, e in ipairs(S.createQ) do e.queued = false end
+  for _, e in ipairs(S.deleteQ) do e.deleting = false end
+  for _, e in ipairs(S.solidQ) do e.solidQueued = false; e.solidWant = nil end
+  S.createQ, S.deleteQ, S.solidQ = {}, {}, {}
+  S.lastCheck = -1e9
+  if S.probe and S.summary and S.summary.n > 0 then summary(S.summary) end
+  S.summary = nil
+  S.probe = group
+  if group then
+    S.test.start = now()
+    log_('I', 'probe ' .. group .. ' started')
+  else
+    S.test = nil
+    log_('I', 'probe ended, normal streaming resumed')
+  end
+end
+
+-- probe() runs all three groups. probe('roads') etc. repeats just one.
+function M.probe(group)
+  if not S then return 'No active streamed level' end
+  if group == 'off' then
+    if S.test then probePhase(nil) end
+    return 'Probe off'
+  end
+  if S.test then return 'Probe already running' end
+  if M.cfg.budgetMs <= 0 then return 'Restore the driving budget first' end
+  local x, y, _, _, _, speed = focus()
+  if speed >= 1 then return 'Park the car first' end
+  local index = 1
+  if group then
+    while probeGroups[index] and probeGroups[index] ~= group do index = index + 1 end
+    if not probeGroups[index] then return 'Use forest, roads, models or off' end
+  end
+  S.test = { x = x, y = y, index = index, single = group ~= nil }
+  log_('I', 'probe armed, waiting for the initial queues to settle')
+  return 'Probe armed. Stay parked.'
+end
+
+local function probeStep(x, y, speed)
+  local p = S.test
+  if speed >= 1 or math.abs(x - p.x) + math.abs(y - p.y) > 3 then
+    probePhase(nil)
+    return false
+  end
+  if not S.probe then
+    if not S.block or S.still < 2 or S.job or next(S.cellQueue) or #S.createQ + #S.deleteQ + #S.solidQ + #S.forestDropping > 0 then return false end
+    for _, fc in pairs(S.forestCells) do if not fc.filled then return false end end
+    probePhase(probeGroups[p.index])
+  end
+  local elapsed = now() - p.start
+  if elapsed >= 20 then
+    p.index = p.index + 1
+    probePhase(not p.single and probeGroups[p.index] or nil)
+    if not S.probe then return false end
+    elapsed = 0
+  end
+  local offset = math.min(elapsed, 20 - elapsed) * 40
+  local px = p.x + (p.x > 0 and -offset or offset)
+  S.filling = false
+  if now() - S.lastCheck >= M.cfg.checkEveryS then
+    S.lastCheck = now()
+    if S.probe == 'forest' then planForest(px, p.y, 40)
+    else planObjects(px, p.y, 40, S.probe) end
+  end
+  work(M.cfg.budgetMs, px, p.y, 40)
+  return true
+end
+
+function M.onUpdate(dtReal, dtSim)
   if not S then return end
-  pcall(noteFrame, dtReal)
+  pcall(noteFrame, dtReal, dtSim)
   local luaClock = newClock()
   local ok, err = pcall(function()
+    -- A diagnostic freeze must also stop urgent block moves, forest drops and collision reloads.
+    if M.cfg.budgetMs == 0 and M.cfg.loadingBudgetMs == 0 then return end
     local x, y, z, vx, vy, speed = focus()
+    if S.test and probeStep(x, y, speed) then return end
     if speed < 1 then S.still = S.still + (dtReal or 0) else S.still = 0 end
     -- the block: urgent moves at once, the rest a cell a step within the budget (its own pcall: a failure here must
     -- not stop the objects, in game 2026-12-10 an error in the composer stopped every frame's streaming)
@@ -1208,17 +1420,28 @@ function M.onUpdate(dtReal)
     end
     if M.cfg.rebaseM > 0 and math.max(math.abs(x - S.ox), math.abs(y - S.oy)) > M.cfg.rebaseM then rebase(x, y) end
     local t = now()
-    if t - S.lastCheck >= M.cfg.checkEveryS then S.lastCheck = t; plan(x, y, speed) end
-    S.filling = (t - S.started < 10) or (#S.createQ > 200)
+    if t - S.lastCheck >= M.cfg.checkEveryS then
+      S.lastCheck = t
+      planCells(x, y)
+      planObjects(x, y, speed, nil, vx, vy)
+      S.trimScenery = nil
+      planForest(x, y, speed)
+    end
+    -- A backlog is common at speed. Never let it triple the new-shape allowance on the road.
+    S.filling = speed < 1 and (t - S.started < 10 or #S.createQ > 200)
     -- (the engine's debt first: what is left of the budget after paying it, BeamNG.Earth governor.lua:346, 433)
     local budget = core.budgetFor(M.cfg, speed, S.still, S.filling)
     if (S.debt or 0) > 0 then
       local pay = math.min(S.debt, budget)
       S.debt = S.debt - pay; budget = budget - pay
     end
-    work(budget, x, y, speed)
-    maybeReload()
-    do local c = newClock(); maybeNavgraph(x, y, core.budgetFor(M.cfg, speed, S.still, S.filling), c) end
+    -- A synchronous terrain swap has already spent this frame's budget.
+    -- Keep urgent collision work, but leave a graph rebuild for a quieter frame.
+    if not S.fw.swapMs then work(budget, x, y, speed) end
+    if not S.fw.swapMs or S.reload.urgent then maybeReload() end
+    if not S.fw.swapMs and not S.fw.reloadMs then
+      maybeNavgraph(x, y, core.budgetFor(M.cfg, speed, S.still, S.filling), newClock())
+    end
     pcall(guardTraffic)
   end)
   if S and S.fw then S.fw.luaMs = luaClock() end
@@ -1241,7 +1464,7 @@ M.onVehicleSpawned = noteVehicle
 M.onVehicleDestroyed = noteVehicle
 M.onVehicleActiveChanged = noteVehicle
 
--- ── console ──────────────────────────────────────────────────────────────────
+-- â”€â”€ console â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function M.status()
   if not S then print('mapng_streamer: not a streamed level'); return nil end
@@ -1266,6 +1489,14 @@ end
 
 function M.set(k, v)
   M.cfg[k] = v
+  if k == 'pauseRoads' and S then
+    for _, cell in pairs(S.cellRecs) do
+      cell.dropping = false
+      for _, e in ipairs(cell.recs) do e.dropped = false end
+    end
+    S.lastCheck = -1e9
+    log_('I', 'road updates paused: ' .. tostring(v))
+  end
   if k == 'hideBlock' and S then applyBlockRender(findBlock()) end
   if k == 'grassShare' and S then rebuildGrass() end
   return M.cfg[k]

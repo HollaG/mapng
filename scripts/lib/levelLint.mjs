@@ -186,12 +186,12 @@ export async function lintLevelZip(bytes, { gameHas = null, gameMaterials = null
   // (a streamed level: its TerrainBlock is the physics block over the spawn; the ground is the whole level's frame,
   // stream/manifest.json)
   {
-    const man = names.find((n) => n.startsWith(base) && n.endsWith('/stream/manifest.json'));
+    const man = names.find((n) => n.startsWith(base) && /\/stream\/manifest(?:-[a-f0-9]{12})?\.json$/.test(n));
     if (man) {
       try {
         const f = JSON.parse(await text(man)).frame;
         terrainBox = [f.x0, f.yTop - (f.H - 1) * f.mpp, f.x0 + (f.W - 1) * f.mpp, f.yTop];
-      } catch { add('error', 'stream', 'stream/manifest.json does not parse', man); }
+      } catch { add('error', 'stream', 'stream manifest does not parse', man); }
     }
   }
   const inTerrain = (x, y, margin = 50) => !terrainBox || (x >= terrainBox[0] - margin && x <= terrainBox[2] + margin && y >= terrainBox[1] - margin && y <= terrainBox[3] + margin);

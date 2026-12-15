@@ -1,5 +1,72 @@
 # Streamed levels: how to build one and test it (Windows 11)
 
+**Grass and frame timing trial, codex.17.** The supplied level enables ground cover. For a fresh
+export, leave trees and ground cover enabled in What to build. Streaming uses the hidden terrain
+layers to place grass and the ground tiles to draw the grass texture. If the manifest has no
+GroundCover definitions, changing grassShare cannot bring them back. To compare coverage in the
+trial level, park and use `mapng5f027ddcfe37_streamer.set('grassShare', 0)` in GE Lua, then restore
+the default with `mapng5f027ddcfe37_streamer.set('grassShare', 0.2)`. Let the scene settle before
+measuring. The separate 450 m DecalRoad cap stays in effect.
+
+**Road distance trial, codex.16.** Baked road tiles load at 700 m. The remaining live DecalRoads
+load at 450 m and unload beyond 545 m. To restore the previous distance in this build, use
+`mapng98b954c8b283_streamer.set('decalRoadRadiusM', 700)` in GE Lua. Use 450 to switch back.
+The cap cannot extend the road group radius. Allow for the unload buffer when comparing views.
+
+**Building trial, codex.15.** Skip the superseded .14 experiment. The supplied ZIP is ready to drive. Use one level ZIP
+at a time and restart BeamNG between builds. Compare with .12 using the same vehicle, camera and
+traffic setting. Both use the same streamer and scenery distances. Drive away from spawn and back.
+Watch for missing facades, sudden changes in distant buildings and long pauses when entering a new
+area. No console command is needed. The .13 split-mesh checkpoint is optional for troubleshooting.
+
+**Building trial, codex.13.** The map uses the .12 streamer and distances. Only 28 building assets
+and their references change. Activate one ZIP at a time. Check close walls and the transition to distant
+buildings on the same route. Compare first visits separately from repeat drives.
+
+**Queue trial, codex.12.** Use only one comparison ZIP at a time. Both .11 and .12 start with
+shorter scenery distances. Drive the same stretch with the same vehicle and camera, starting with
+traffic off. Look for late road surfaces and buildings after turns. No console command is needed.
+For the traffic comparison, repeat on .12 with the usual traffic count, keeping the graphics settings
+fixed. Compare ten-second summaries while moving. The .12 extension is `mapng35c54ef82f30_streamer`.
+
+**Scenery trial, codex.11.** The supplied comparison map starts with shorter scenery distances.
+New exports start with the standard distances. Keep one copy active. Try the same bus route with
+traffic off first. For a distance comparison, park, run `mapng071288e3df77_streamer.near(false)`
+in GE Lua, let the queues drain and repeat with the same camera and traffic. Use `.near(true)` to
+restore shorter distances. Later builds may use another extension name. The ten-second summary shows
+the active traffic count, scenery mode, FPS, percentage of frames at or below 25 ms, simulation time
+and available engine phase timings. The engine's reported phases can overlap.
+
+**Bridges and sidewalks, 0.3.11-codex.10.** Activate one copy of the level. Start with traffic off.
+Use the same bus, route and camera for both passes. After scenery settles, drive for a minute through
+a bridge and check the deck transitions. Repeat with the previous traffic count. No console commands
+are required. The ten-second summaries include average FPS, streamer time, Render time if available,
+simulation seconds and wall seconds. A pause or manual slow motion can also lower the time ratio.
+
+**Opaque asphalt trial, 0.3.11-codex.9.** Activate only this copy. Check the lane lines at spawn and
+run `mapng88db0b0e9b35_streamer.probe('roads')` while parked with traffic off. Close the console. After
+the 20-second pass finishes, drive normally. Check for missing paint, surface gaps, flicker at junctions
+and transitions onto bridges. The previous result was 74 frames over 100 ms during the parked pass.
+
+**Ground markings, 0.3.11-codex.8.** With only the new map enabled, load at the same spawn with traffic
+off. Stay parked, run `mapngdd802176f499_streamer.probe('roads')` in GE Lua and close the console.
+The 20-second pass starts after the queues drain. Compare the `probe roads last` line with the previous
+road pass. Drive with normal streaming after `probe ended`. Look for missing paint, flickering at crossings,
+reversed chevrons and gaps in dashed lines. Later Lua builds may use another extension name.
+
+**Parked diagnostic, 0.3.11-codex.6 (2026-12-13).** Activate only one copy of the map. Load with traffic
+off, stay parked and run `mapng9d01efe33fab_streamer.probe()` in GE Lua (use the logged extension name for
+other builds). Close the console. After initial queues settle, forest, roads and TSStatic models each get
+20 seconds. The console also accepts one group, e.g. `.probe('roads')`. Driving or `.probe('off')` cancels
+the test. Normal streaming resumes automatically. Look for `probe forest last`, `probe roads last` and
+`probe models last` in beamng.log. Check work counts before attributing hitches to a group.
+
+**Binary tile trial, 0.3.11-codex.5 (2026-12-13).** Use the same streamed export settings as codex.4.
+The export log lists binary tile counts and DAE fallbacks per chunk. Keep only one copy of the level active.
+With traffic off, check ground surfaces, walls and distant buildings before repeating the same drive.
+Compare moving hitches, the queue counts and any shape loading errors. Bridges and fallback tiles can still
+log COLLADA imports. No console settings or level overrides are needed.
+
 A streamed level is a MapNG level built in pieces whose content BeamNG loads round your car as you drive, instead of
 all at once, so a whole city can be played. How it works and why: [design.md](design.md).
 
@@ -20,8 +87,8 @@ game yet. If streaming still stutters, the load-all export (section 5) is the fa
     (coarse here: Singapore has no lidar in Mapterhorn).
   - `mapng_loadall_sample_holland_1m.zip`: the same area exported the ordinary way (Streamed level off: everything
     loaded at once), level `sg_holland_flat_1m`: drive the same roads in both to compare (install one at a time).
-  - `mapng_streamer.zip`: the streamer as a mod of its own. You do not need it (every streamed level carries its own
-    copy); it is for updating the streamer without exporting the level again.
+  - The standalone `mapng_streamer.zip` uses the legacy manifest. Re-export a level under a fresh name to use
+    the build-specific streamer. Each new ZIP includes the Lua it needs.
 - BeamNG.drive as you have it (MapNG is checked against 0.40), nothing else from MapNG in the mods folder for the test (the official test levels are
   fine). Free disk: about 1 GB for the small test level; ~30 GB for Singapore at 2 m/px; 60-100 GB at 1 m/px (your C:
   drive is nearly full: check `Documents\BeamNG.drive\` 's drive first, or move the user folder).
@@ -52,6 +119,10 @@ Put `mapng_stream_sample_holland_1m.zip` in `Documents\BeamNG.drive\<version>\mo
 
 ## 3. The tests (in this order)
 
+Look for `active extension` in the game log. Check that there is one active build for the level and that its
+road group radius is 700 m, with a separate 450 m cap for DecalRoads. Replace `mapng_streamer` in the examples below with the exact logged name, such as
+`mapng0123456789ab_streamer`. Older installed levels can still register the unversioned name.
+
 Open the console with the `~` key for the commands. `mapng_streamer.status()` prints what the streamer is doing:
 block swaps, their times (`lastSwapMs`, `lastWriteMs`), collision rebuilds (`lastReloadMs`), objects and trees loaded,
 the queue, errors. After each test, copy `status()`'s output and `Documents\BeamNG.drive\<version>\beamng.log`
@@ -68,6 +139,12 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
    game ran a full Lua garbage collection) and every 10 s a `last 10 s:` line (frames, the worst, how many over
    33 / 50 / 100 ms, the engine's worst "Ticking"). `mapng_streamer.hitches()` prints the last 50. Send those lines.
    The budget can be changed live: `mapng_streamer.set('budgetMs', 1)` or `3`.
+   While driving at 1 m/s or faster, the 2 ms budget and single new shape limit apply even when the queue
+   exceeds 200. The trial limits ordinary creates and deletes to eight each per frame. A Render phase over
+   33 ms after scene work gives those queues and forest updates a frame off. Terrain and collision updates
+   can still run. Watch the ten-second summaries for persistent queue growth and check for missing scenery.
+   The speed-based loading rule follows BeamNG.Earth's core.lua and governor.lua. The render threshold and
+   batch sizes are MapNG experiments.
 4. **Collision near you.** Drive into a building, onto a bridge, along a kerb; at 150 km/h too (collision is turned
    on 14 s ahead). A wall you drive through is a bug: note where.
 5. **Seams and far distances.** Drive across a chunk edge (every 3.6 km at 2 m/px) on a road and off it: no step, no
@@ -75,10 +152,10 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
    camera (float precision; for Singapore it matters past ~16 km).
 6. **Memory.** In the Task Manager: BeamNG.drive's memory after loading, and after 10 minutes of driving. It should
    level off, not keep climbing.
-7. **Roads switch** (only if test 1 showed road problems): a test build with roads laid on the hidden ground
-   instead of over the models comes as its own export. Don't put a `settings.json` in your BeamNG user folder for it:
-   with `roadsOverObjects` off and `groundDecalType` None, the level stuck on its loading screen (user's game,
-   2026-12-12). (`mapng_streamer.reload()` is off: in a running level it doubled every streamed object.)
+7. **Road projection.** Under Setup → Limits, enable Streamed level and export once with **Draw roads on
+   terrain** off (the default). Export the same area under another name with the switch on. Compare hitches on
+   the same route and inspect a bridge, a tunnel and a terrain swap. The second export keeps object projection
+   on roads already marked for structures, including approaches. The export log counts both road groups.
 8. **Grass** (GroundCover on the hidden ground, as BeamNG.Earth): a fifth of the export's count by default (at full
    count it froze the game ~800 ms every second while driving). `mapng_streamer.set('grassShare', 0)` removes it,
    `0.5` or `1` brings more back: note the stutter at each.
@@ -89,8 +166,9 @@ the queue, errors. After each test, copy `status()`'s output and `Documents\Beam
 
 To see the hidden physics ground: `mapng_streamer.showBlock(true)` (and `false` to hide it again).
 Radii: `mapng_streamer.setRadius('ground', 2000)`, `('building', 1200)`, `('forest', 600)`.
-Settings can also go in the level, as `levels/<name>/stream/settings.json` (radii and budgets only; the road switches
-belong to the export): `{ "cfg": { "budgetMs": 3 }, "radii": { "ground": { "load": 2000 } } }`.
+To isolate scene changes, set both `budgetMs` and `loadingBudgetMs` to zero after loading. Stay inside the
+loaded terrain because the physics block also stops. Restore 2 and 8 respectively to resume. Avoid user-folder
+settings files and in-place reloads.
 
 ## 4. Then Singapore
 

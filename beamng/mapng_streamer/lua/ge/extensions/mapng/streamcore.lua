@@ -136,10 +136,54 @@ function M.objDist(o, x, y)
   return M.distToBox(x, y, b[1], b[2], b[4], b[5])
 end
 
+-- Keep the original list for cleanup. The planner can reject a whole kind
+-- using its union bounds, even when a long object extends past the cell.
+function M.indexCell(records)
+  local cell = { recs = {}, groups = {}, nav = {} }
+  local kinds = {}
+  for i, rec in ipairs(records) do
+    local e = { rec = rec }
+    cell.recs[i] = e
+    if rec.class == 'DecalRoad' and (tonumber(rec.drivability) or -1) > 0 then
+      cell.nav[#cell.nav + 1] = rec
+    end
+    if not rec.__navOnly then
+      local kind = rec.__k or 'other'
+      local g = kinds[kind]
+      if not g then
+        g = { kind = kind, entries = {}, x0 = math.huge, y0 = math.huge, x1 = -math.huge, y1 = -math.huge }
+        kinds[kind] = g
+        cell.groups[#cell.groups + 1] = g
+      end
+      g.entries[#g.entries + 1] = e
+      local b = rec.__b
+      if b then
+        g.x0, g.y0 = min(g.x0, b[1]), min(g.y0, b[2])
+        g.x1, g.y1 = max(g.x1, b[4]), max(g.y1, b[5])
+      else
+        g.unbounded = true
+      end
+    end
+  end
+  return cell
+end
+
+-- Live entries must still be visited on the way out to queue their deletion.
+function M.needsScan(g, x, y, load)
+  return g.live or g.unbounded or M.distToBox(x, y, g.x0, g.y0, g.x1, g.y1) <= load
+end
+
 -- Should an object be loaded / collide, with hysteresis: loaded when within r, kept until r * 1.1 + 50.
 function M.wantLoaded(dist, r, loaded)
   if loaded then return dist <= r * 1.1 + 50 end
   return dist <= r
+end
+
+-- DecalRoads share the road group with baked asphalt and paint. The group
+-- bounds stay conservative, while only the live decals use the shorter range.
+function M.loadRadius(rec, load, decalCap)
+  if rec.class == 'DecalRoad' then return math.min(load, decalCap) end
+  return load
 end
 
 -- The collision radius for a kind at speed v: its own, or what `lead` s of driving reaches (capped).
@@ -207,23 +251,14 @@ function M.parseCell(bytes)
   local px = u16(bytes, 7)
   local want = M.CELL_HEADER + 3 * px * px
   if #bytes ~= want then return nil, string.format('%d bytes, %d expected (a text-mode read?)', #bytes, want) end
-  local cell = { px = px, zMin = f32(bytes, 9), zStep = f32(bytes, 13), bytes = bytes }
-  if ffi then
-    local p = ffi.cast('const uint8_t *', bytes)
-    cell.ptr = p
-    cell.qptr = ffi.cast('const uint16_t *', p + M.CELL_HEADER)
-    cell.lptr = p + M.CELL_HEADER + 2 * px * px
-  end
-  return cell
+  return { px = px, zMin = f32(bytes, 9), zStep = f32(bytes, 13), bytes = bytes }
 end
 
 function M.cellQ(cell, k)
-  if cell.qptr then return cell.qptr[k] end
   return u16(cell.bytes, M.CELL_HEADER + 1 + 2 * k)
 end
 
 function M.cellLayer(cell, k)
-  if cell.lptr then return cell.lptr[k] end
   return cell.bytes:byte(M.CELL_HEADER + 1 + 2 * cell.px * cell.px + k)
 end
 
@@ -236,19 +271,13 @@ function M.newComposer(fr, gx0, gy0, cellAt)
   local k = 65536 / fr.maxHeight
   local zBase = fr.zBase
   local names = fr.materials or { 'DefaultMaterial' }
-  local namesLen = 0
-  for _, nm in ipairs(names) do namesLen = namesLen + (#nm < 255 and 1 or 3) + #nm end
-  local total = 5 + 3 * n * n + 4 + namesLen
-  local job = { n = n, gx0 = gx0, gy0 = gy0, total = total, next = 0, cells = cells * cells, done = false }
-  local buf, base, hq, ly
+  -- BeamNG 0.40 can reject even a cast pointer plus an offset. Keep the arrays aligned
+  -- and separate. Only the finished .ter string has a five-byte header before the heights.
+  local job = { n = n, gx0 = gx0, gy0 = gy0, next = 0, cells = cells * cells, done = false }
+  local hq, ly
   if ffi then
-    -- (arithmetic on a pointer only: the game's LuaJIT refused `buf + 5` on the array itself, "bad argument #1 to
-    -- '__add' (invalid C type)", in game 2026-12-10, so the block never moved and the car fell off its edge; buf is
-    -- kept referenced by the job so the pointer stays valid)
-    buf = ffi.new('uint8_t[?]', total)
-    base = ffi.cast('uint8_t *', buf)
-    hq = ffi.cast('uint16_t *', base + 5)
-    ly = base + 5 + 2 * n * n
+    hq = ffi.new('uint16_t[?]', n * n)
+    ly = ffi.new('uint8_t[?]', n * n)
     ffi.fill(ly, n * n, M.HOLE)
   else
     hq, ly = {}, {}
@@ -286,29 +315,26 @@ function M.newComposer(fr, gx0, gy0, cellAt)
     return self.done
   end
   function job:bytes()
-    if ffi then
-      base[0] = 9
-      ffi.cast('uint32_t *', base + 1)[0] = n          -- (unaligned: fine on x86-64, the game's platform)
-      local o = 5 + 3 * n * n
-      ffi.cast('uint32_t *', base + o)[0] = #names
-      o = o + 4
-      for _, nm in ipairs(names) do
-        if #nm < 255 then base[o] = #nm; o = o + 1 else base[o] = 255; base[o + 1] = #nm % 256; base[o + 2] = floor(#nm / 256); o = o + 3 end
-        ffi.copy(base + o, nm, #nm); o = o + #nm
-      end
-      local out = ffi.string(base, total)
-      job.buf = buf                                    -- (alive until here)
-      return out
+    local function u32(v)
+      return string.char(v % 256, floor(v / 256) % 256, floor(v / 65536) % 256, floor(v / 16777216))
     end
-    local parts = { string.char(9, n % 256, floor(n / 256) % 256, floor(n / 65536) % 256, 0) }
-    local row = {}
-    for i = 0, n * n - 1 do row[#row + 1] = string.char(hq[i] % 256, floor(hq[i] / 256)) end
-    parts[#parts + 1] = table.concat(row)
-    row = {}
-    for i = 0, n * n - 1 do row[#row + 1] = string.char(ly[i]) end
-    parts[#parts + 1] = table.concat(row)
-    parts[#parts + 1] = string.char(#names % 256, floor(#names / 256), 0, 0)
-    for _, nm in ipairs(names) do parts[#parts + 1] = string.char(#nm) .. nm end
+    local parts = { string.char(9), u32(n) }
+    if ffi then
+      parts[#parts + 1] = ffi.string(hq, 2 * n * n)
+      parts[#parts + 1] = ffi.string(ly, n * n)
+    else
+      local row = {}
+      for i = 0, n * n - 1 do row[#row + 1] = string.char(hq[i] % 256, floor(hq[i] / 256)) end
+      parts[#parts + 1] = table.concat(row)
+      row = {}
+      for i = 0, n * n - 1 do row[#row + 1] = string.char(ly[i]) end
+      parts[#parts + 1] = table.concat(row)
+    end
+    parts[#parts + 1] = u32(#names)
+    for _, nm in ipairs(names) do
+      parts[#parts + 1] = #nm < 255 and string.char(#nm) or string.char(255, #nm % 256, floor(#nm / 256))
+      parts[#parts + 1] = nm
+    end
     return table.concat(parts)
   end
   return job
@@ -499,6 +525,22 @@ end
 function M.budgetFor(cfg, speed, stillFor, filling)
   if filling or (speed < 1 and stillFor > 3) then return cfg.loadingBudgetMs end
   return cfg.budgetMs
+end
+
+-- Reconsider the backlog after turns. Give approaching objects up to half
+-- the distance gained in two seconds, without demoting anything close by.
+function M.orderCreates(queue, x, y, vx, vy)
+  if #queue < 2 then return end
+  local lead = math.min(2, 80 / math.max(1, math.sqrt(vx * vx + vy * vy)))
+  local px, py = x + vx * lead, y + vy * lead
+  for _, e in ipairs(queue) do
+    local d = M.objDist(e.rec, x, y)
+    if d > 100 and (vx ~= 0 or vy ~= 0) then
+      d = math.max(100, (d + math.min(d, M.objDist(e.rec, px, py))) * 0.5)
+    end
+    e.d = d
+  end
+  M.byDistance(queue)
 end
 
 -- Sort a list of { d = distance } nearest first (in place).

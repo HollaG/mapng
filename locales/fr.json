@@ -711,8 +711,13 @@
       "viewDistanceShort": "Jusqu'où le jeu dessine le niveau.",
       "bundleOsm": "Inclure les données de la carte pour les rapports de bug",
       "bundleOsmHint": "Inclut dans le niveau les données de carte qui ont servi à le construire (quelques Mo jamais lus par le jeu), afin qu'un rapport de bug puisse être reproduit sur exactement les mêmes données.",
+      "levelMap": "Carte en jeu avec recherche et itinéraires",
+      "levelMapHint": "Remplace dans ce niveau la carte M du jeu par la carte propre au niveau : ses images et ses routes partout (même là où un niveau en streaming n'est pas encore chargé), la recherche de rues, stations-service, bornes de recharge et arrêts de bus, et des itinéraires GPS avec les flèches du jeu. Préparée maintenant et gardée dans le niveau (quelques Mo d'images) ; rien n'est téléchargé en jeu. D'après la carte de BeamNG.Earth.",
       "groundModels": "Sol en modèles (expérimental)",
       "groundModelsHint": "Le sol en modèles 3D au lieu du terrain de BeamNG, pour qu'un niveau puisse avoir n'importe quelle forme. Il charge plus lentement et l'éditeur de terrain ne fonctionne pas dessus.",
+      "streamNeedsChunks": "Le streaming nécessite un terrain généré par morceaux. Activez le streaming et relancez la génération. Pour un carré, utilisez plus de 2048 pixels par côté, sans rotation ni relief importé.",
+      "streamTerrainRoads": "Tracer les routes sur le terrain (expérimental)",
+      "streamTerrainRoadsHint": "Teste si la projection des routes ordinaires sur le terrain réduit les saccades. Les ponts et tunnels gardent leur propre surface.",
       "streamPackage": "Niveau en streaming (expérimental)",
       "streamPackageHint": "Le contenu du niveau est chargé autour de la voiture pendant que vous roulez au lieu de tout d'un coup, ce qui permet de faire tenir une ville entière dans le jeu. Nécessite un niveau construit en morceaux. Le streamer est inclus dans le zip du niveau. Pas encore testé en jeu : voir docs/streaming/README.md.",
       "buildingTextures": "Textures des bâtiments",
@@ -1504,6 +1509,7 @@
     "otherSettings": "Autres réglages",
     "otherSettingsValue": "{n} de plus, dans « Réglages fins »",
     "bundleOsm": "Inclure les données de la carte pour les rapports de bug",
+    "levelMap": "Carte en jeu avec recherche et itinéraires",
     "tiles": "Tuiles",
     "tilesValue": "{n} tuiles",
     "road": "Route",
@@ -1712,7 +1718,8 @@
     "curbHeight": "Hauteur des bordures",
     "curbHeight_low": "Basse (8 cm)",
     "curbHeight_flush": "À ras (3 cm)",
-    "bundleOsm": "Inclure les données de la carte pour les rapports de bug"
+    "bundleOsm": "Inclure les données de la carte pour les rapports de bug",
+    "levelMap": "Carte en jeu avec recherche et itinéraires"
   },
   "spawnPoints": {
     "title": "Points de départ et Quicktravel",

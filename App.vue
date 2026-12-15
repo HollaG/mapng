@@ -523,6 +523,8 @@ const { on: pavedAreasRoundedOn } = usePavedAreasRounded();
 // (the map data file loaded in Map data, kept here so the generation key follows it)
 const loadedOsmFile = shallowRef(getLoadedOsmFile());
 onOsmFileChange((f) => { loadedOsmFile.value = f; });
+// Streaming changes the generation layout even at the same location and resolution.
+const streamRequested = computed(() => !!desktopApp && store.advancedMode && useLevelSetup().streamPackage.value);
 const buildGenerationKey = (c, res, osm, elevationSource, gpxzKey, uploadedElevationFile = null, elevationUnitOverride = 'auto', processingMpp = 1, gapFillSource = DEFAULT_GAP_FILL_SOURCE, fallbackSource = 'standard') => {
   const uploadSignature = Array.isArray(uploadedElevationFile)
     ? uploadedElevationFile
@@ -553,6 +555,7 @@ const buildGenerationKey = (c, res, osm, elevationSource, gpxzKey, uploadedEleva
     fallbackSource: normalizeFallbackSource(fallbackSource, elevationSource),
     uploadedAreaMode: uploadedAreaMode.value,
     rawTerrain: store.rawTerrainActive,
+    streamPackage: streamRequested.value,
     // (Map data > Measure road widths from the satellite picture: it changes the roads Generate makes. Left
     // out of this key, switching it after a Generate did nothing: the same map was shown again, "changing
     // this does not even let you re-generate map", a tester)
@@ -806,6 +809,7 @@ const handleGenerate = async (showPreview, fetchOSM, elevationSource = 'default'
       cachedParams.resolution === newParams.resolution &&
       Number(cachedParams.processingMetersPerPixel || 1) === Number(newParams.processingMetersPerPixel || 1) &&
       cachedParams.elevationSource === newParams.elevationSource &&
+      !!cachedParams.streamPackage === !!newParams.streamPackage &&
       !!cachedParams.rawTerrain === !!newParams.rawTerrain &&
       JSON.stringify(cachedParams.generationEdits || null) === JSON.stringify(newParams.generationEdits || null) &&
       (cachedParams.gpxzKeySig ?? '') === (newParams.gpxzKeySig ?? '');
@@ -927,7 +931,7 @@ const handleGenerate = async (showPreview, fetchOSM, elevationSource = 'default'
       // (a TerrainBlock); any other shape carries its footprint (ground models at export). One tile: as before.
       let genCenter = center.value; let genSize = resolution.value;
       // (a streamed level is built in chunks whatever its size past one chunk: Setup's "Streamed level", desktop only)
-      const streamWanted = desktopApp && !!useLevelSetup().streamPackage.value;
+      const streamWanted = streamRequested.value;
       // road mode (refs/output/road-mode-plan.md): the chosen stretch widened either side; its grid and row runs from
       // services/roadCorridor.js (the same frame and pixels Generate uses); always ground models
       if (store.areaMode === 'road') {

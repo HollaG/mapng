@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -67,7 +68,7 @@ test('a JSON report becomes a test area', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-area-'));
   const mapData = sourceMapData({ features, terrainData, center: { lat: 45.5, lng: 6.9 }, levelName: 't' });
   fs.writeFileSync(path.join(tmp, 'export_report.json'), JSON.stringify(buildReportJson({ levelName: 't', center: { lat: 45.5, lng: 6.9 }, terrainData, options: {}, reportMarkdown: '', mapData })));
-  execFileSync('node', [new URL('../scripts/sweep/areaFromReport.mjs', import.meta.url).pathname, path.join(tmp, 'export_report.json'), 'fz_t'], { env: { ...process.env, MAPNG_AREAS: tmp }, stdio: 'pipe' });
+  execFileSync('node', [fileURLToPath(new URL('../scripts/sweep/areaFromReport.mjs', import.meta.url)), path.join(tmp, 'export_report.json'), 'fz_t'], { env: { ...process.env, MAPNG_AREAS: tmp }, stdio: 'pipe' });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'fz_t', 'osm.json'), 'utf8')), features);
   const meta = JSON.parse(fs.readFileSync(path.join(tmp, 'fz_t', 'meta.json'), 'utf8'));
   assert.equal(meta.size, 2048); assert.equal(meta.preprocessed, true); assert.equal(meta.name, 'fz_t');

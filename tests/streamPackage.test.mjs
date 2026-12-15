@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { STREAMER_MANIFEST, STREAMER_FILES } from '../services/streamerModFiles.generated.js';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import {
@@ -7,6 +9,33 @@ import {
   createStreamPackager, HOLE, GROUND_CELL_HEADER, OBJECT_CELL_M,
 } from '../services/streamPackage.js';
 import { createChunkMerger } from '../services/chunkMerge.js';
+
+test('a streaming request cannot silently export an ordinary level from cached terrain', async () => {
+  const { exportBeamNGLevel } = await import('../services/exportBeamNGLevel.js');
+  await assert.rejects(exportBeamNGLevel({ width: 4096, height: 4096 }, {}, { streamPackage: true }),
+    /Streaming requires chunked terrain/);
+});
+
+test('terrain roads leave deck projection intact and do not join to decks at seams', async () => {
+  const { exportState } = await import('../services/beamngExportState.js');
+  const { toNDJSON } = await import('../services/beamngLevelFiles.js');
+  const { joinSeamRoads } = await import('../services/chunkMerge.js');
+  const saved = { ...exportState };
+  try {
+    const road = { class: 'DecalRoad', material: 'm', nodes: [[0, 0, 0, 6], [10, 0, 0, 6]] };
+    const deck = { ...road, overObjects: true, nodes: [[10, 0, 0, 6], [20, 0, 0, 6]] };
+    const ground = { class: 'TSStatic', name: 'ground_1', decalType: 'Collision Mesh' };
+    Object.assign(exportState, { chunkOwns: null, groundAsModels: true, streamTerrainRoads: true });
+    const [a, b, tile] = toNDJSON([road, deck, ground]).trim().split('\n').map(JSON.parse);
+    assert.equal(a.overObjects, false);
+    assert.equal(b.overObjects, true);
+    assert.equal(tile.decalType, 'None');
+    assert.equal(joinSeamRoads([{ o: a, chunk: 'a' }, { o: b, chunk: 'b' }]).joins, 0);
+    exportState.streamTerrainRoads = false;
+    assert.equal(JSON.parse(toNDJSON([road])).overObjects, true);
+    assert.equal(JSON.parse(toNDJSON([ground])).decalType, 'Collision Mesh');
+  } finally { Object.assign(exportState, saved); }
+});
 
 test('a ground cell round-trips its heights within one step and keeps holes', () => {
   const px = 4; const h = new Float32Array(16); const l = new Uint8Array(16);
@@ -174,20 +203,34 @@ test('a streamed merge keeps the level-wide objects in the scene and sends the r
   assert.equal(gc.useNewPlacementGpu, '0');
   const t = scene.split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((o) => o.class === 'TerrainBlock');
   assert.equal(t.squareSize, 1); assert.ok(t.maxHeight >= 16);
-  const man = JSON.parse(await out.file('levels/lv/stream/manifest.json').async('string'));
+  const man = JSON.parse(await out.file('levels/lv/stream/' + STREAMER_MANIFEST).async('string'));
+  assert.deepEqual(man.radii.bridge, { load: 800, collide: 800 });
   assert.equal(man.counts.objects, 2); assert.equal(man.counts.forest, 1);
   assert.deepEqual(man.spawn, [0, 0, 1]);
   assert.deepEqual(man.groundCover.map((g) => g.name), ['mapng_grass_cover']);
   assert.equal(out.file('levels/lv/forest/t.forest4.json'), null);
   const ter = await out.file('levels/lv/art/terrains/terrain.ter').async('uint8array');
   assert.equal(new DataView(ter.buffer).getUint32(1, true), man.ground.blockPx);
-  assert.ok(out.file('lua/ge/extensions/mapng/streamer.lua') && out.file('scripts/mapng_streamer/modScript.lua'));
+  assert.equal(out.file('levels/lv/stream/manifest.json'), null, 'legacy streamers must ignore this level');
+  for (const [name, source] of Object.entries(STREAMER_FILES)) assert.equal(await items(name), source);
 });
 
 test('the streamer files a streamed level carries are what beamng/mapng_streamer holds', async () => {
   const { execFileSync } = await import('node:child_process');
-  execFileSync(process.execPath, [new URL('../scripts/streaming/buildStreamerMod.mjs', import.meta.url).pathname, '--check'], { stdio: 'pipe' });
-  const { STREAMER_FILES } = await import('../services/streamerModFiles.generated.js');
-  assert.ok(STREAMER_FILES['lua/ge/extensions/mapng/streamer.lua'].includes("setExtensionUnloadMode") === false);
-  assert.ok(STREAMER_FILES['scripts/mapng_streamer/modScript.lua'].includes("setExtensionUnloadMode('mapng_streamer', 'manual')"));
+  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/streaming/buildStreamerMod.mjs', import.meta.url)), '--check'], { stdio: 'pipe' });
+  const { bundledStreamer, streamerSources } = await import('../scripts/streaming/buildStreamerMod.mjs');
+  const files = streamerSources();
+  const other = bundledStreamer(files.map((f) => f.path.endsWith('/streamcore.lua') ? { ...f, text: f.text + '\n' } : f));
+  assert.notEqual(STREAMER_MANIFEST, other.manifest);
+  const id = STREAMER_MANIFEST.match(/^manifest-([a-f0-9]{12})\.json$/)[1];
+  const name = 'mapng' + id;
+  const src = STREAMER_FILES['lua/ge/extensions/' + name + '/streamer.lua'];
+  assert.ok(src.includes('/stream/' + STREAMER_MANIFEST));
+  assert.ok(!src.includes('/stream/manifest.json'));
+  for (const mod of ['gcpace', 'streamcore']) {
+    assert.ok(src.includes("require('" + name + '/' + mod + "')"));
+    assert.ok(STREAMER_FILES['lua/ge/extensions/' + name + '/' + mod + '.lua']);
+  }
+  assert.ok(STREAMER_FILES['scripts/' + name + '_streamer/modScript.lua'].includes("setExtensionUnloadMode('" + name + "_streamer', 'manual')"));
+  for (const path of Object.keys(STREAMER_FILES)) assert.ok(!other.files[path]);
 });

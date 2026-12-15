@@ -26,9 +26,12 @@ const FIELDS = [
   ['curbHeight', 'mapng_beamNGCurbHeight', (r) => (CURB_HEIGHTS.includes(r) ? r : 'standard'), String],
   ['safeCaps', 'mapng_beamNGSafeCaps', (r) => r !== 'false', String],
   ['bundleOsm', 'mapng_beamNGBundleOsm', (r) => r !== 'false', String],
+  // (the level's own map on M, with search and routing: services/beamngStageLevelMap.js, docs/levelmap/design.md)
+  ['levelMap', 'mapng_beamNGLevelMap', (r) => r !== 'false', String],
   ['groundModels', 'mapng_beamNGGroundModels', (r) => r === 'true', String],
   // (a level built in pieces, written as a streamed level: services/streamPackage.js, docs/streaming/README.md)
   ['streamPackage', 'mapng_beamNGStreamPackage', (r) => r === 'true', String],
+  ['streamTerrainRoads', 'mapng_beamNGStreamTerrainRoads', (r) => r === 'true', String],
   // (off unless switched on: since 0.3.1 a town street with no parking tags is built at its driving width)
   ['assumeParking', 'mapng_beamNGAssumeParking', (r) => r === 'true', String],
   ['followSurvey', 'mapng_beamNGFollowSurvey', (r) => r !== 'false', String],

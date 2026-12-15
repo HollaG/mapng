@@ -996,6 +996,7 @@ const beamNGAssumeParking = setup.assumeParking;
 // every road follows the slope the lidar survey measured, main roads too (off: tertiary and smaller only)
 const beamNGFollowSurvey = setup.followSurvey;
 const beamNGBundleOsm = setup.bundleOsm;
+const beamNGLevelMap = setup.levelMap;
 // (experimental, off unless switched on: the ground as models, no TerrainBlock: exportBeamNGLevel.js groundAsModels)
 const beamNGGroundModels = setup.groundModels;
 const beamNGStreamPackage = setup.streamPackage;
@@ -1397,6 +1398,8 @@ const terrainToken = (td) => {
 const exportInputs = computed(() => JSON.stringify({
   terrain: terrainToken(props.terrainData),
   painted: paintedTick.value,
+  streamPackage: advancedMode.value && beamNGStreamPackage.value,
+  streamTerrainRoads: advancedMode.value && beamNGStreamPackage.value && setup.streamTerrainRoads.value,
   advanced: advancedMode.value,
   terrainMode: terrainMode.value,
   shaping: terrainShapingOptions(advancedMode.value),
@@ -2351,6 +2354,11 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
     return;
   }
 
+  if (advancedMode.value && beamNGStreamPackage.value && !props.terrainData.chunked) {
+    alert(t('exportPanel.ui.streamNeedsChunks'));
+    return;
+  }
+
   // Clear any stale pending bundle from a previous run.
   clearPendingBeamNGDownload();
 
@@ -2482,8 +2490,10 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
       assumeParking: advanced && beamNGAssumeParking.value,
       roadsFollowSurvey: advanced ? beamNGFollowSurvey.value : true,
       bundleOsm: advanced ? beamNGBundleOsm.value : true,
+      levelMap: beamNGLevelMap.value !== false,
       groundAsModels: advanced && beamNGGroundModels.value,
       streamPackage: advanced && beamNGStreamPackage.value,
+      streamTerrainRoads: advanced && beamNGStreamPackage.value && setup.streamTerrainRoads.value,
       sidewalkStyle: advanced && beamNGDecalSidewalks.value ? 'decal' : 'mesh',
       roadSurface: advanced && ['hero', 'mesh'].includes(beamNGRoadSurface.value) ? beamNGRoadSurface.value : 'decal',
       curbHeight: advanced ? beamNGCurbHeight.value : 'standard',
@@ -2530,8 +2540,10 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
       assumeParking: advanced && beamNGAssumeParking.value,
       roadsFollowSurvey: advanced ? beamNGFollowSurvey.value : true,
       bundleOsm: advanced ? beamNGBundleOsm.value : true,
+      levelMap: beamNGLevelMap.value !== false,
       groundAsModels: advanced && beamNGGroundModels.value,
       streamPackage: advanced && beamNGStreamPackage.value,
+      streamTerrainRoads: advanced && beamNGStreamPackage.value && setup.streamTerrainRoads.value,
       sidewalkStyle: advanced && beamNGDecalSidewalks.value ? 'decal' : 'mesh',
       roadSurface: advanced && ['hero', 'mesh'].includes(beamNGRoadSurface.value) ? beamNGRoadSurface.value : 'decal',
       curbHeight: advanced ? beamNGCurbHeight.value : 'standard',

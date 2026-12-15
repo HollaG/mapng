@@ -1,6 +1,6 @@
 # MapNG open items
 
-Last reviewed: 2026-12-11 (streaming: smaller models; dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
+Last reviewed: 2026-12-14 (streaming: codex_streaming-fixes under test, dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
 
 The short "now" board: current work, what waits on someone, and checks owed on shipped work. The other tracking
 files: `refs/output/backlog.md` holds everything wanted later, by area; `refs/output/releases.md` what shipped;
@@ -68,6 +68,22 @@ is where each item's full text, numbers and file names now live.
   mapng.com).
 - Mods folder: only the user's levels (verona_way, pacetti_road, RC2K packs); no test levels.
 - No dev servers or background jobs left running.
+
+## Now: the level's own map on M, with search and routing (2026-12-15, branch claude/earth-map)
+
+- **Source:** the user, 2026-12-15: the M map is blank where a streamed level has not loaded; build BeamNG.Earth's
+  map (MIT) into MapNG, prepared at export and self-contained, on its own branch for Astra to review and merge.
+- **Status:** built and unit-tested (node and LuaJIT); seen working in the game on a one-chunk streamed level
+  (2026-12-15: M, pictures, search, route, arrows, arrival, teleport). Default on (Setup: "In-game map with search
+  and routing"). Claude also checked 25 streamed chunks. Local codex.24 combines aea9d91 with
+  the scoped streamer and deck paint. A two-chunk export showed all three map styles, a 3.64 km
+  route across the seam and working arrows after teleport. Owed: a whole level, the pad and
+  driving off route with the combined build (docs/levelmap/design.md).
+- **Where:** `docs/levelmap/design.md` (design, file formats, decisions, checks owed); `services/levelMapData.js`,
+  `levelMapTiles.js`, `levelMapMerge.js`, `beamngStageLevelMap.js`; `beamng/mapng_levelmap/` (Lua and the UI page);
+  `scripts/levelmap/buildLevelMapMod.mjs`; `tests/levelMap*.test.mjs`.
+- **Done means:** a fresh small level and a streamed one checked in the game (M opens the page, pictures line up,
+  search, a route's arrows to arrival, the pad), then merged into release/enhance-map.
 
 ## Now: a chunked level's overview built from its chunks (2026-12-09, branch release/enhance-map)
 
@@ -216,22 +232,189 @@ is where each item's full text, numbers and file names now live.
     on, traffic waited for it in the player step (401 s). Lead: the 68,078 empty SimGroups the stream leaves behind
     (holland sample: 1,717, loads at once). Done in code: a streamed level drops the folders left empty
     (chunkSceneStaging liveGroups), the streamer logs its start steps and first frame, the frame timer no longer
-    carries over between levels, and says when traffic cannot be held. Open: the traffic hold on 0.40
-    (freeroam_freeroam.spawningOptionsHelper is gone; the setup moved to freeroam_freeroamConfigurator: needs the
-    game's Lua); the user's re-export and load to confirm.
+    carries over between levels, and says when traffic cannot be held. The installed 0.40.6 freeroam.lua still
+    defines spawningOptionsHelper and the editor calls Engine.Debug.getLastPerformanceMetrics. Check both under the
+    matching streamer. The user's re-export and load are still needed to measure the folder fix.
+  - **codex_streaming-fixes (2026-12-13, Windows portable 0.3.11-codex.1).** The Holland sample overrode the
+    other level's Lua. Its summary lacked the engine timing suffix and its 1,500 m road radius predicted all
+    8,723 objects made at spawn. New exports scope the extension, imports and manifest by Lua build. Check for
+    one active extension and a 700 m road radius in the log. The first 137 s of driving had 85 frames of at
+    least 500 ms. Later, after switching to the camera, the block failed at streamcore.lua:238 (pointer addition).
+    The new array composer matched the exporter byte for byte on a 512 m shift of the installed map in LuaJIT.
+    Queued deletions are capped at 24 per frame. Turning both budgets to zero pauses scene work. Compare the
+    optional terrain road setting off and on, check that blocks move, and measure driving hitches in game.
+    These game checks are outstanding. The local Windows sandbox blocked the desktop runner IPC test (spawn EPERM).
+  - **Generation cache (2026-12-13, codex_streaming-fixes, 0.3.11-codex.2).** Two 4096 px exports shared
+    identical generation records even though the second requested streaming. Streaming now affects both cache
+    checks and both stream switches invalidate the previous export. The desktop runner rejected an unchunked
+    request without writing a ZIP. Check a fresh generation in the desktop app and confirm its manifest in game.
+  - **Driving hitches (2026-12-13, codex_streaming-fixes, 0.3.11-codex.4).** On the streamed 8 km drive,
+    213 of the 214 moving hitches listing Render spent over half the frame there. A queue over 200 previously
+    raised both budget and shape allowance while moving. Above 1 m/s the trial caps ordinary spawns and
+    removals at eight each, with one new shape. Render above 33 ms after scene work defers those queues and
+    forest work for one frame. The summary logs queue lengths and cumulative recovery frames. Compare the same
+    route on a fresh export for hitches, scenery falling behind and terrain swap errors. On the next 8 km map,
+    scenery fell behind at highway speed. Ten of eleven moving hitches of at least 250 ms involved new shapes.
+  - **Binary tiles (2026-12-13, codex_streaming-fixes, 0.3.11-codex.5).** Streamed ground and building
+    shapes use v31 CDAE when supported. Same scheduler as codex.4. Compare the same drive for model load
+    stalls, rendering, queues and any missing surfaces or collision. Direct loading worked on 0.40.6.
+    The user reported similar stutters. A full pause made driving smooth and stopped scene changes in the log.
+  - **Parked diagnostic (2026-12-13, codex.6).** Three isolated passes over the same virtual route.
+    In game, the roads pass recorded 71 frames over 100 ms, models five and forest zero. On the codex.7
+    repeat drive, three ten-second intervals contained 17 frames over 100 ms with roads paused and 121
+    with road updates active. The stretches differed in speed and scene work.
+  - **Ground markings (2026-12-13, codex.8).** On the streamed comparison map, 106,681 decorative
+    DecalRoads became 843 render-only tiles. Raised paint and any strips that failed the terrain checks
+    kept their decals. The user saw asphalt and arrows but no lane lines. The road probe logged 74 frames
+    over 100 ms in 20 seconds (previously 71). The logs showed marking shapes being created.
+  - **Asphalt tiles (2026-12-13, codex.9).** The trial bakes ground asphalt into opaque meshes and skips
+    spawning navigation-only roads. The user confirmed lane markings returned. The parked roads test
+    recorded zero frames above 100 ms. Moving hitches included three bridge imports exceeding 250 ms.
+  - **Queue trial (2026-12-14, codex.12).** Reorder pending objects as the car turns. On a synthetic
+    6.4 km out-and-back at 40 m/s and 20 frames/s, summing the number waiting within 500 m after
+    each frame gave 12,311 on .11 and 1,369 on .12. Nearest pending object went from 152 to 230 m.
+    Peak queue stayed at 471. Both passed eight block swaps without bad navigation links or missing
+    objects after settling. The fake clock enforces frame counts but cannot model engine stalls or FPS.
+    Compare the same bus route with traffic off and then on. No automatic traffic changes.
+  - **Generator deck paint (codex.23, 2026-12-15).** Match full lane strips against translated
+    asphalt deck triangles. Keep incomplete lines live. In .22 projected asphalt hid the new paint.
+    In .23 use the deck texture over matching stretches, retaining approach decals and full nav paths.
+    Fresh 3.6 km test section baked 76 lines, kept 152 projected, and replaced parts of 49 surfaces.
+    Both carriageways showed paint in game. No-traffic AI run through y=6200 averaged 77.5 FPS,
+    13 hitches over 100 ms. Smaller footprint, 62 missing satellite tiles. Retest on a full export.
+  - **Projected roads (2026-12-15).** Repeated the route below, filtering live DecalRoads by
+    overObjects in memory. Terrain-only G/L had zero hitches over 100 ms at 63.1/63.9 FPS.
+    Projected-only H had 32. Projected line materials alone I had 20, remaining projected roads
+    alone J had six. Normal roads without forest K had 36. Baked tiles stayed enabled. Filters
+    removed after each pass. Next test baking projected lines on solved deck geometry, keeping
+    original navigation and fallbacks where the underlying structure cannot be identified.
+  - **Render hitches (2026-12-15).** Six AI runs in .20 with the .21 bridge distance, no traffic.
+    Same southbound route from (-5722, 6776), waypoint -112578_120317_8, speed limit 34 m/s.
+    Compare one-second samples above 10 km/h through y=6200, before the terrain swap.
+    Normal runs A/E had 34/29 hitches over 100 ms at 48.2/48.7 FPS. Pausing roads B gave zero
+    at 69.4 FPS. Deferring all object deletions C gave seven at 62.6 FPS. A 300 m decal cap D
+    gave 23 at 52.1 FPS. Suppressing live DecalRoads alone F gave zero at 69.1 FPS with baked
+    roads still streaming. Diagnostic only. Keep road surfaces and markings, isolate which live
+    decal families trigger stalls before changing the exporter. Settings restored.
+  - **Bridge projection (codex.21, 2026-12-15).** A fresh .20 export selected asphalt on 663
+    of 900 binary deck parts. With a fixed camera on a paired span and no traffic, the 1,750 m
+    near setting left the base visible without lines after a staged approach. Enabling collision
+    early by itself did not restore them. Recreating the bridges nearby and then the roads did.
+    At 700 m twice and 800 m once the approach showed asphalt and paint. A continuous AI approach
+    at 800 m also showed both at 94 km/h. The AI took damage. No collision fix claimed.
+    New manifests load bridges at their existing 800 m collision radius. Check distant pop-in
+    and other crossings. Tested live by setting the radius in .20, not a full .21 export.
+  - **Solver bridge correction (codex.20, 2026-12-15).** The first 177 decks exported with .19
+    selected no asphalt. The v2 solver replaces deck parts after the original material choice.
+    Match the replacement edge to its road by segment, including zero. Regression test passed.
+    Verify the deck counts in a fresh solver export, then check in game.
+  - **Bridge surface fallback (codex.19, 2026-12-15).** Streamed decks with asphalt on all parts
+    use the game's tileable asphalt as a base under projected decals. The material retains the
+    concrete ground type. The generated road identifies the deck, and decoded test meshes including
+    collision match the original geometry. Still check colour, lane paint and approaches in game.
+    This does not diagnose why the projection disappeared.
+  - **Initial navigation (2026-12-15).** The .17 level had seven main scene files, an empty
+    map.json segments table, and 6,169 signal instances. After the 329 s gap, the navgraph callback
+    logged success and 6,169 signal assignment errors followed. The game's trafficSignals.lua logs
+    the wait on mission start and success on the callback. That interval can include other work.
+    Measure entry to map.loadMap and the callback separately before blaming graph generation.
+  - **Railway conversion (codex.18, 2026-12-14).** On the 16 km drive in .17 the four longest
+    logged hitches (493–565 ms) loaded track DAEs. The new streamed merge splits generated tracks
+    like bridges. Offline merge with all 219 original railway files and test scene records produced
+    312 binary parts and one unchanged sleeper without collision. All references resolved and the
+    independent reader counted 2,572,384 triangles including the fallback, matching the input.
+    Measure cold loads on a fresh export. The rendering stalls remain a separate issue.
+  - **16 km drive (codex.17).** No traffic or ground cover. Of 684 samples, 494 focused moving
+    intervals above 10 km/h with no paused frames averaged 73.7 FPS and 98.8% simulation speed.
+    Engine VRAM peaked at 3.62 GB. Render led 122 of 145 logged hitches. Loading took 336 s,
+    including a 329 s wait for the navgraph. White concrete decks reported. On a sampled span,
+    projected asphalt and deck bounds overlap and the deck accepts collision decals. Verify
+    projection visually before changing road geometry or materials.
+  - **Grass and timing (codex.17, 2026-12-14).** The source export listed groundCover in
+    contentOff. The comparison level enables five native covers. Saved export options are unchanged.
+    Added Grass/Lawn detail colour and softer normals on streamed ground tiles, verified in the game
+    after terrain swaps. Defer navigation on collision-reload and terrain-swap frames. Keep urgent
+    collision reloads eligible. Live test with ten pickups over 49.45 s: moving samples averaged
+    58.7 FPS and 98.6% simulation speed. Worst frame 89 ms, no frames over 100 ms, one swap, no
+    navigation overlap with collision reloads or terrain swaps. Background cap temporarily disabled
+    and restored. Earlier comparison used foreground and a slightly different traffic run. AI damage
+    in both tests. No causal improvement claimed.
+  - **Long drive (codex.17, 2026-12-14).** 8 km level, grass share 0.2, ten traffic vehicles,
+    background cap temporarily off. Over 624 s the AI needed three recoveries and sustained damage.
+    Excluding five seconds after each recovery, 421 one-second samples above 10 km/h averaged
+    53.3 FPS and 100% simulation speed. Four fell below 40 FPS, three during navigation updates
+    and one during a terrain swap (119 ms worst frame). Five swaps, five navigation updates, no
+    overlap with swaps or collision reloads, no streamer errors. Engine VRAM started at 3.82 GB,
+    peaked at 4.18 and ended at 4.10. This does not establish long-term eviction. At a fixed
+    viewpoint with 7,480 loaded objects, 15 s each with grass on/off/on gave 46.3/44.3/42.1 FPS.
+    No clear gain from disabling grass. Test a fresh 16 km export separately. The older archive
+    still projects road markings and uses Collada, so its density is not representative.
+  - **Decal cap (codex.16, 2026-12-14).** Keep baked tiles at 700 m. In four focused, settled
+    free-camera passes on the same 500 m arc, 700/450/450/700 m decal caps gave 27/12/9/26 frames
+    >=100 ms, worst 342/185/192/340 ms. Each started with 77 baked tiles. Spot checks at spawn and
+    above the arc showed nearby markings. Check distant pop-in during a drive. Keep .15 for rollback.
+    At a fixed camera, with automatic streaming paused, adding and removing one off-camera test decal
+    six times per variant traced the cost to the material/priority pair. With 582 decals live, median
+    peak frame in the removal observation window was 114–118 ms on two geometries with m_line_white/1,
+    24–25 ms with m_road_asphalt_edge_grass/9, 7 ms with either swapped priority. Lua deletion calls
+    took at most 0.1 ms in this comparison. Consistent with a shared render batch update, internal
+    engine mechanism unconfirmed. Do not change priorities without checking overlap and layering.
+  - **Free-camera stress test (2026-12-14, codex.15).** BeamNG 0.40.6, two 300 s clockwise laps
+    of a 2,380 m radius circle at z=79 m, near scenery, focused, no vehicles. The camera fallback
+    reports zero speed so its loading budget differs from driving. 32 swaps per lap, zero missing
+    cells or streamer errors. Lap averages 94.5 and 92.0 FPS mask 127 and 117 frames >=100 ms.
+    Same ten seconds (59–69 s into each lap) fell to 19.9 and 17.0 FPS. On repeat, 30 of 41 stalls
+    reported Render >=100 ms, none logged new shapes. RAM ended at 6.08 then 6.15 GB, engine VRAM at 2.82 then 3.08 GB.
+    A longer drive is still needed to assess retention. Collision investigation deferred.
+    Follow-up control at 59–69 s: 10 s per pass, same focused camera path, in order paused,
+    active, active, paused. Both budgets zero held creation/deletion/swaps at zero. Paused: 199.9
+    and 172.0 FPS, no hitches. Active: 41.4 and 55.7 FPS, 27 and 25 hitches. The latter had no swap
+    or road graph update. Initial object counts 3,005/3,005/3,222/3,225. The visible set diverges
+    during movement. Temporary isolation on the same arc: 0 long frames with forest only (2,280
+    adds and 6,442 removals), 25 with objects and reloads disabled, 25 with two reloads. Decals
+    alone reproduced 23 stalls. Other objects alone had zero. Grouping 277 decal deletions into
+    eight frames cut the stall count from 24 to 8 but increased the worst from 330 to 354 ms.
+    At simulated 60 km/h with the driving work cap, changing only DecalRoads gave 40 and 41 stalls,
+    other objects zero. With 700/450/450/700 m road loads the decal-only passes gave 42/6/4/43
+    stalls in 30 s each. Full free-camera streaming at 179 km/h for 10 s each gave 24/11/11/25
+    stalls, worst 340/191/200/345 ms. Restored 700 m and original budgets after testing.
+    The radius also affects baked road tiles. Check for pop-in and preserve
+    lane markings and bridge surfaces before changing defaults.
+  - **Live drive (2026-12-14, codex.15, BeamNG.drive 0.40.6).** Level load 33 s. On the same
+    approximately 410 m section near spawn, the city bus averaged 88.4 FPS with no traffic and
+    51.2 FPS with ten AI pickups (34 s each, orbit camera, 60 km/h limit). Three ten-second windows
+    with traffic ran at 97% simulation speed, worst frame 62 ms. Traffic setup stalled separately.
+    Both CBV warnings recurred. The bus recorded damage near the same junction on both runs, with no
+    component identified. The Covet completed both short passes cleanly but took damage farther along
+    an initial longer route. Investigate clearance before treating either route as a clean drive.
+    This was a warmed route, with no .12 comparison or long-drive memory test.
+  - **Building comparison (codex.15, 2026-12-14).** Use .15 against .12, with identical Lua and
+    distances. All 39 remaining building DAEs on this map converted, retaining 1,996,897 triangles.
+    Verify appearance, collision, first-visit hitches and repeat-drive FPS. .13 split 28 shapes.
+    Skip .14 because its draw groups can cross the vertex boundaries seen in engine caches.
+    .15 keeps each mesh under 65,536 vertices and preserves 11 close-only details.
+    Check the .9 material and primitive CBV overflow warnings again. At spawn the near profile requests
+    10,646 primitive groups across compiled shapes versus 18,777 at standard distances, including
+    collision and alternate details. These counts do not measure occupied GPU slots. Leave traffic
+    and LOD distances unchanged until the drive.
+  - **Infrastructure and bus drive (2026-12-14, codex.10).** Streamed bridges and sidewalks use CDAE
+    parts with at most 12,000 triangles per detail. Check bridge collisions, steps and deck transitions
+    in game. Target 40–60 FPS. Before the bus spawned in codex.9, ten-second windows without scene work
+    averaged 107 FPS before ten AI vehicles and 16 FPS after. Repeat with the same bus and camera, traffic
+    off first, then traffic on. Check the new simulation/wall time ratio and queue sizes.
   - Video memory (2026-12-13): the user's non-streamed 16 km export (4.0 GB) ran out of RAM, then of VRAM (10 GB
     card). Estimate from the 16 km stream export's models (scratchpad dae_stats_after.json, rendered share from a
     2 km sample): ~136 M rendered triangles, ~200 M vertices, roughly 8-10 GB of mesh on the GPU (buildings ~60 %,
     ground models ~15-25 %). Streamed at the default radii that is ~4 % (buildings 1.8 km) to ~10 % (ground 3 km) of
     it, if the engine frees what the streamer deletes. Checked (user, 2026-12-13, free camera over 5+ km of the
-    streamed kaki_bukit, no car): GPU memory stayed within ~500 MB of the start (6.9 GB): the engine frees it, so a
-    streamed level fits the 10 GB card. Flying fast outran the building loading (expected at its budget).
+    streamed kaki_bukit, no car): GPU memory stayed within ~500 MB of the start (6.9 GB): the run fit the 10 GB card. This alone
+    does not establish whether every deleted mesh was released. Flying fast outran the building loading (expected at its budget).
   - BeamNG.Earth's answers to the same stutter (refs/BeamNG.Earth-main/docs/ARCHITECTURE.md probes and "Roads as
     meshes"): Collada is parsed on the main thread (131 k tris: 415 ms; keep render tiles <= ~8 k tris, .cdae later);
     DecalRoads re-clip when the terrain changes (3,740 roads: 140-148 ms a block move, their "massive lag spikes"),
     so roads became render-only mesh tiles; heavy preparation runs in a separate process, the game only spawns ready
     pieces in ~2 ms slices. Ours: buildings up to 161 k tris a tile, ground median 28 k, thousands of DecalRoads.
-  - Backlog for streaming: `.cdae` instead of `.dae` for streamed shapes; tiling long bridges and tracks (largest
+  - Backlog for streaming: split oversized shapes for binary export, tile long bridges and tracks (largest
     154 k / 127 k triangles); mark the
     DecalRoads that lie on decks so the rest can draw on the hidden block with overObjects off, as BeamNG.Earth's roads
     do (engine-probes.md P1: it re-clips by itself, no object raycasts); the game's "bindless ... cbv array exhausted

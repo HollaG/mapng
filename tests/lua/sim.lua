@@ -26,7 +26,10 @@ function readFile(p) local f = realOpen(real(p), 'rb'); if not f then return nil
 function writeFile(p, d) local f = realOpen(real(p), 'wb'); f:write(d); f:close(); return true end
 FS = {}
 function FS:fileExists(p) local f = realOpen(real(p), 'rb'); if f then f:close(); return true end; return false end
-function FS:directoryCreate(p) os.execute('mkdir -p "' .. real(p) .. '"') end
+function FS:directoryCreate(p)
+  if package.config:sub(1, 1) == '\\' then return end  -- the Windows test creates the temp directory
+  os.execute('mkdir -p "' .. real(p) .. '"')
+end
 function FS:removeFile(p) os.remove(real(p)) end
 
 -- ── JSON (a small decoder: the game has jsonDecode) ──
@@ -70,6 +73,7 @@ jsonDecode = decode
 -- ── the scene ──
 local objects = {}; local nextId = 1000; local byName = {}
 local counts = { created = 0, deleted = 0, reloads = 0, navResets = 0, swaps = 0, items = 0, itemsRemoved = 0 }
+local changes = { DecalRoad = 0, TSStatic = 0 }
 local function newObj(class)
   local o = { class = class, fields = {}, children = {} }
   function o:setField(k, _, v) self.fields[k] = v end
@@ -77,6 +81,7 @@ local function newObj(class)
   function o:setPosition(p) self.pos = { p.x, p.y, p.z } end
   function o:getPosition() local p = self.pos or { 0, 0, 0 }; return { x = p[1], y = p[2], z = p[3] } end
   function o:registerObject(name)
+    if changes[class] then changes[class] = changes[class] + 1 end
     nextId = nextId + 1; self.id = nextId; objects[self.id] = self
     if name and name ~= '' then self.name = name; byName[name] = self end
     if class ~= 'SimGroup' and class ~= 'Forest' and class ~= 'TSForestItemData' then counts.created = counts.created + 1 end
@@ -84,7 +89,10 @@ local function newObj(class)
   end
   function o:getId() return self.id end
   o.getID = o.getId
-  function o:delete() objects[self.id] = nil; if self.name then byName[self.name] = nil end; counts.deleted = counts.deleted + 1; self.dead = true end
+  function o:delete()
+    if changes[class] then changes[class] = changes[class] + 1 end
+    objects[self.id] = nil; if self.name then byName[self.name] = nil end; counts.deleted = counts.deleted + 1; self.dead = true
+  end
   function o:addObject(c) self.children[#self.children + 1] = c end
   function o:insertNodeNoRegen(p, w) self.nodes = self.nodes or {}; self.nodes[#self.nodes + 1] = { p.x, p.y, p.z, w } end
   function o:regenerate() end
@@ -201,7 +209,7 @@ gameplay_traffic = {
 }
 -- the engine's frame metrics (Engine.Debug.getLastPerformanceMetrics): a heavy 40 ms "Ticking" every frame, so the
 -- engine debt (streamer cfg engineFreeMs) is charged after every frame of ours; the drive's checks must still pass
-Engine = { Debug = { getLastPerformanceMetrics = function(t) t.Ticking = 40; t.Render = 5; return t end } }
+Engine = { Debug = { getLastPerformanceMetrics = function(t) t.Ticking = 40; t.Render = 90; t.virtAvailable = 75083112448; return t end } }
 function getObjectByID(id) if id == 2 then return aiObj elseif id == 1 then return vehicle end end
 function getPlayerVehicle() return vehicle end
 function getAllVehicles() return { vehicle } end
@@ -230,10 +238,28 @@ local maxLive, frames = 0, 0
 local function liveObjects() local n = 0; for _, o in pairs(objects) do if o.class ~= 'SimGroup' and o.class ~= 'Forest' and o.class ~= 'TerrainBlock' and o.class ~= 'TSForestItemData' and o.class ~= 'GroundCover' then n = n + 1 end end; return n end
 local function groundCovers() local n = 0; for _, o in pairs(objects) do if o.class == 'GroundCover' then n = n + 1 end end; return n end
 local trace = {}
+local peakDeletes = 0
 local function frame()
   clockT = clockT + 1 / 60; frames = frames + 1
   -- (every 900th frame a long one: the hitch log must name it)
-  streamer.onUpdate(frames % 900 == 0 and 0.3 or 1 / 60); map.checkTraffic()
+  local previousMoves = counts.vehicleMoves
+  streamer.onUpdate(frames % 900 == 0 and 0.3 or 1 / 60, frames < 500 and 1 / 120 or 1 / 60); map.checkTraffic()
+  assert(not (S.fw.navMs and (S.fw.swapMs or S.fw.reloadMs)), 'road graph stacked with terrain or collision')
+  if S.fw.swapMs then
+    assert(not next(S.fw.made) and S.fw.cellsRead == 0, 'kept loading after terrain swap')
+  end
+  if car.vx ~= 0 or car.vy ~= 0 then
+    local made = 0
+    for _, n in pairs(S.fw.made) do made = made + n end
+    assert(not S.filling, 'backlog raised the driving budget')
+    assert(made <= streamer.cfg.movingBatch and S.fw.deleted <= streamer.cfg.movingBatch, 'driving batch exceeded')
+    assert(#S.fw.newShapes <= streamer.cfg.newShapesPerFrame, 'shape cap exceeded')
+    -- A world rebase clears the old forest immediately, outside the normal queues.
+    if S.renderRest and previousMoves == counts.vehicleMoves then
+      assert(made + S.fw.deleted + S.fw.forestMade + S.fw.forestRemoved == 0, 'scene work during recovery')
+    end
+  end
+  peakDeletes = math.max(peakDeletes, S.fw.deleted)
   local n = liveObjects(); if n > maxLive then maxLive = n end
   if traceOut and frames % 30 == 0 then
     local S2 = streamer._state()
@@ -256,7 +282,9 @@ local function checkNow()
   for _, c in pairs(S.cellRecs) do
     for _, e in ipairs(c.recs) do
       local r = (streamer.radii[e.rec.__k] or streamer.radii.other).load
+      if e.rec.class == 'DecalRoad' then r = math.min(r, streamer.cfg.decalRoadRadiusM) end
       local d = core.objDist(e.rec, car.x, car.y)
+      if e.rec.__navOnly then assert(not e.id, 'AI-only road was spawned') end
       if e.id and d > r * 1.1 + 50 + 200 then fail(string.format('%s %s live at %.0f m (radius %d)', e.rec.__k, tostring(e.rec.name), d, r)) end
       if e.id then
         local o = objects[e.id]
@@ -270,7 +298,73 @@ local function checkNow()
   end
 end
 for _ = 1, 600 do frame() end
+assert(S.summary and S.summary.sim and S.summary.sim < S.summary.s, 'simulation time not tracked separately')
 checkNow()
+-- With both budgets zero a teleport must not swap terrain or delete the scenery.
+local savedX, savedBudget, savedLoading = car.x, streamer.cfg.budgetMs, streamer.cfg.loadingBudgetMs
+local before = counts.swaps + counts.deleted + counts.created + counts.itemsRemoved + counts.reloads
+streamer.set('budgetMs', 0); streamer.set('loadingBudgetMs', 0)
+car.x = car.x + 10000
+for _ = 1, 20 do frame() end
+assert(before == counts.swaps + counts.deleted + counts.created + counts.itemsRemoved + counts.reloads)
+car.x = savedX
+streamer.set('budgetMs', savedBudget); streamer.set('loadingBudgetMs', savedLoading)
+-- Exercise actual engine calls, including deletes, rather than trusting the logged group.
+if arg[#arg] == '--probe' then
+  local oldLoad = streamer.radii.building.load
+  local oldLive = liveObjects()
+  assert(streamer.near(true) and streamer.near(true))
+  for _ = 1, 180 do frame() end
+  assert(streamer.radii.building.load == 1250 and liveObjects() < oldLive)
+  for _, cell in pairs(S.cellRecs) do
+    for _, e in ipairs(cell.recs) do
+      if e.id and e.rec.__k == 'building' then
+        assert(core.objDist(e.rec, car.x, car.y) <= 1250, 'old profile buffer still loaded')
+      end
+    end
+  end
+  checkNow()
+  assert(streamer.near(false) and streamer.radii.building.load == oldLoad)
+  for _ = 1, 180 do frame() end
+  assert(liveObjects() == oldLive, 'restoring scenery failed to restore the initial objects')
+  checkNow()
+  local seen = { forest = 0, roads = 0, models = 0 }
+  assert(streamer.probe('bad') and not S.test)
+  streamer.probe()
+  for i = 1, 3900 do
+    local trees, roads, models = counts.items + counts.itemsRemoved, changes.DecalRoad, changes.TSStatic
+    local other = counts.reloads + counts.navResets + counts.swaps
+    frame()
+    if S.probe then
+      assert(other == counts.reloads + counts.navResets + counts.swaps)
+      local delta = { forest = counts.items + counts.itemsRemoved - trees, roads = changes.DecalRoad - roads, models = changes.TSStatic - models }
+      for group, n in pairs(delta) do
+        assert(n == 0 or S.probe == group, group .. ' changed during ' .. S.probe)
+        seen[group] = seen[group] + n
+      end
+    end
+  end
+  assert(not S.test and not S.probe, 'probe never finished')
+  for group, n in pairs(seen) do assert(n > 0, 'no changes for ' .. group) end
+  streamer.probe('roads')
+  frame()
+  assert(S.probe == 'roads')
+  car.vx = 3
+  frame()
+  assert(not S.test and not S.probe, 'driving should stop the test')
+  car.vx = 0
+  checkNow()
+  streamer.set('pauseRoads', true)
+  local roads, models = changes.DecalRoad, changes.TSStatic
+  car.x = savedX + 800
+  for _ = 1, 300 do frame() end
+  assert(changes.DecalRoad == roads, 'paused roads changed')
+  assert(changes.TSStatic > models, 'models stopped with roads')
+  streamer.set('pauseRoads', false)
+  car.x = savedX
+  for _ = 1, 600 do frame() end
+  checkNow()
+end
 local inside0 = core.insideBlock(S.fr, S.block.gx0, S.block.gy0, car.x, car.y)
 if inside0 < 0 then fail('the car is off the block at the start') end
 local minInside = math.huge
@@ -345,7 +439,7 @@ if warmed < 1 then fail('no forest item type warmed at the start') end
 local st = streamer._state().stats
 if counts.navBad > 0 then fail(counts.navBad .. ' bad graph node(s) or edge(s)') end
 if frames > 1200 and streamer._state().stats.hitches < 1 then fail('no long frame logged by the hitch log') end
-for _, h in ipairs(streamer._state().hitches or {}) do if not h:match('^hitch %d+ ms at %d+ km/h after: .+%(Lua %d') then fail('hitch line: ' .. h) end end
+for _, h in ipairs(streamer._state().hitches or {}) do assert(h:find('Render 90') and not h:find('virtAvailable')); if not h:match('^hitch %d+ ms at %d+ km/h after: .+%(Lua %d') then fail('hitch line: ' .. h) end end
 if counts.navOutside > 0 then fail(counts.navOutside .. ' road graph node(s) outside the physics block') end
 if counts.trafficEarly > 0 then fail('traffic started before the first road graph') end
 if counts.navResets > 0 and counts.trafficSetups ~= 1 then fail(counts.trafficSetups .. ' traffic setups (1 wanted, after the first graph)') end
@@ -355,7 +449,7 @@ if counts.navStale > 0 then fail(counts.navStale .. ' frame(s) where the traffic
 if counts.grassFlushes < counts.swaps then fail(string.format('%d block swaps, %d grass flushes', counts.swaps, counts.grassFlushes)) end
 if groundCovers() ~= #(man.groundCover or {}) then fail(string.format('%d GroundCover objects, %d in the level', groundCovers(), #(man.groundCover or {}))) end
 local result = {
-  frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
+  renderRests = st.renderRests or 0, peakDeletes = peakDeletes, frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
   errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navStale = counts.navStale, warmed = streamer._state().stats.warmedTypes or 0, navOutside = counts.navOutside, trafficSetups = counts.trafficSetups, trafficTeleports = counts.trafficTeleports, hitches = streamer._state().stats.hitches, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }

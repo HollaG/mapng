@@ -50,7 +50,10 @@ export function createChunkScratch(dir, signal) {
       stagedBytes -= file.size;
       files.delete(key);
     },
-    read({ file, offset, length }) {
+    read(ref) {
+      return this.readBytes(ref).toString('utf8');
+    },
+    readBytes({ file, offset, length }) {
       signal?.throwIfAborted();
       const fd = fs.openSync(file.path, 'r');
       try {
@@ -61,7 +64,7 @@ export function createChunkScratch(dir, signal) {
           if (!count) throw new Error('Incomplete staged road record');
           read += count;
         }
-        return bytes.toString('utf8');
+        return bytes;
       } finally {
         fs.closeSync(fd);
       }

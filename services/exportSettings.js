@@ -39,6 +39,7 @@ export function exportSettingsFor(options = {}) {
     mapng_beamNGAssumeParking: String(options.assumeParking === true),   // (off unless switched on)
     mapng_beamNGFollowSurvey: String(options.roadsFollowSurvey !== false),   // (on unless switched off)
     mapng_beamNGBundleOsm: String(options.bundleOsm !== false),   // (on unless switched off)
+    mapng_beamNGLevelMap: String(options.levelMap !== false),   // (on unless switched off)
     mapng_beamNGDecalSidewalks: String(options.sidewalkStyle === 'decal'),
     mapng_beamNGCurbHeight: ['standard', 'low', 'flush'].includes(options.curbHeight) ? options.curbHeight : 'standard',
     mapng_beamNGIncludeBridges: on(options.includeBridges),
@@ -49,6 +50,7 @@ export function exportSettingsFor(options = {}) {
     mapng_beamNGRoadSurface: options.roadSurface === 'hero' ? 'hero' : 'decal',
     mapng_beamNGGroundModels: String(options.groundAsModels === true),
     mapng_beamNGStreamPackage: String(options.streamPackage === true),
+    mapng_beamNGStreamTerrainRoads: String(options.streamTerrainRoads === true),
     mapng_beamNGBackdropImagery: typeof options.backdropImagery === 'string' && options.backdropImagery ? options.backdropImagery : 'standard',
   };
   // What to build: the features off beyond the seven above, and the OSM tags left out one by one

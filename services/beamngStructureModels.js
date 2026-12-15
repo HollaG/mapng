@@ -21,6 +21,7 @@ import { UNPAVED_SURFACES } from './beamngRoadStyles.js';
 import { DECAL_ROAD_DETAIL, makeRoadDecal } from './beamngRoadNodes.js';
 
 export const BRIDGE_MATERIAL = 'mapng_bridge_concrete';
+const BRIDGE_ASPHALT = 'mapng_bridge_asphalt';
 
 export const BRIDGE_STONE_MATERIAL = 'mapng_bridge_stone';
 
@@ -30,9 +31,21 @@ export const BRIDGE_DIRT_MATERIAL = 'mapng_bridge_dirt';
 const steelMaterial = (paint) => `mapng_bridge_steel_${paint || 'grey'}`;
 
 /** Bridge concrete material (BeamNG's shared plain concrete). */
-export function getBridgeMaterialDefs() {
+export function getBridgeMaterialDefs(streamed = false) {
   const T = '/assets/materials/tileable/concrete/concrete_plain/t_concrete_plain';
+  const road = '/assets/materials/tileable/road/road_asphalt_light/t_road_asphalt';
   return {
+    // Deck UVs repeat in world space. Keep the existing concrete contact surface below the road.
+    ...(streamed && { [BRIDGE_ASPHALT]: {
+      name: BRIDGE_ASPHALT, mapTo: BRIDGE_ASPHALT, class: 'Material', version: 1.5,
+      annotation: 'ASPHALT', groundType: 'CONCRETE', translucentBlendOp: 'None',
+      Stages: [{
+        baseColorFactor: [0.837, 0.837, 0.837, 1],
+        baseColorMap: '/assets/materials/decalroad/asphalt/road_rubber_sticky/t_road_asphalt1_b.color.png',
+        normalMap: `${road}1_nm.normal.png`,
+        roughnessMap: '/assets/materials/decalroad/asphalt/road_rubber_sticky/t_asphalt1_r.data.png',
+      }, {}, {}, {}],
+    } }),
     [BRIDGE_MATERIAL]: {
       name: BRIDGE_MATERIAL,
       mapTo: BRIDGE_MATERIAL,
@@ -93,9 +106,10 @@ export function getBridgeMaterialDefs() {
  * at the bridge's centre: visual mesh + a Colmesh-1 collision copy.
  * Returns [{ key, origin: [x, y, z], data, triangles }].
  */
-export async function generateBridgeDAEs(decks, groundAt, roadLines, groundRoads = [], tops = [], { onDeck = null } = {}) {
+export async function generateBridgeDAEs(decks, groundAt, roadLines, groundRoads = [], tops = [], { onDeck = null, streamed = false } = {}) {
   const out = [];
   let unpavedDecks = 0;
+  let asphaltDecks = 0;
   // one Collada shape (visual mesh + a Colmesh-1 collision copy), origin-relative
   const toDae = ({ positions: pos, uvs }, origin, material = BRIDGE_MATERIAL) => {
     if (!pos.length) return null;
@@ -146,7 +160,9 @@ export async function generateBridgeDAEs(decks, groundAt, roadLines, groundRoads
     const roadParts = deck.parts.filter((p) => !p.rail);
     const unpavedDeck = roadParts.length > 0 && roadParts.every((p) => p.osm?.highway === 'track' || UNPAVED_SURFACES.has(String(p.osm?.surface || '').toLowerCase()));
     if (unpavedDeck) unpavedDecks++;
-    const deckData = toDae(g.top, origin, unpavedDeck ? BRIDGE_DIRT_MATERIAL : BRIDGE_MATERIAL);
+    const asphaltDeck = streamed && !unpavedDeck && deck.parts.every(p => !p.rail && p.asphalt);
+    if (asphaltDeck) asphaltDecks++;
+    const deckData = toDae(g.top, origin, unpavedDeck ? BRIDGE_DIRT_MATERIAL : asphaltDeck ? BRIDGE_ASPHALT : BRIDGE_MATERIAL);
     const extras = [];
     // its tower houses' piers (bridgeTowers.js)
     if (deck.towers?.length) {
@@ -174,7 +190,7 @@ export async function generateBridgeDAEs(decks, groundAt, roadLines, groundRoads
     const deckData = toDae(g, origin);
     if (deckData) out.push({ key: `dam${String(i + 1).padStart(2, '0')}`, origin, data: null, deckData, extras: [], style: null, triangles: n / 3 });
   });
-  if (decks.length) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Bridge deck tops: ${unpavedDecks} of ${decks.length} under an unpaved road (compacted earth); the rest concrete under their road's surface.`);
+  if (decks.length) console.log(`${BEAMNG_EXPORT_SERVICE_LOG} Bridge deck tops: ${unpavedDecks} of ${decks.length} under an unpaved road (compacted earth), ${asphaltDecks} with asphalt under the projected road, the rest concrete.`);
   return out;
 }
 

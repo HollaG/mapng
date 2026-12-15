@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../services/', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../services/', import.meta.url));
 const files = [];
 const walk = (dir) => {
   for (const name of fs.readdirSync(dir)) {

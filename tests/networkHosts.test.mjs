@@ -1,10 +1,11 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { NETWORK_HOSTS, NETWORK_KINDS, LINKS_ONLY, networkHost } from '../desktop/networkHosts.js';
 
-const REPO = new URL('..', import.meta.url).pathname;
+const REPO = fileURLToPath(new URL('..', import.meta.url));
 // (what MapNG's own server asks other servers for, never the app: Cloudflare's figures for the stats and admin pages)
 const SERVER_ONLY = ['api.cloudflare.com'];
 
