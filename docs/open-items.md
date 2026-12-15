@@ -239,7 +239,8 @@ is where each item's full text, numbers and file names now live.
     city.sites.json; the game's sortedList sorts the whole list after each one. Six alternating Freeroam loads of the
     16 km level: 383 s on average with the zones, 4.5 s without (outputs/freeroam-zone-benchmark.csv); one sort at
     the end: 18.8 s with every name kept (outputs/one-sort-benchmark.csv). The streamer now loads the level's sites
-    that way (zoneload.lua, design.md section 13). Owed: three Freeroam loads of a fresh 16 km export with it.
+    that way (zoneload.lua, design.md section 13). In game: a fresh two-chunk export loads its 3,758 zones in 0.8 s
+    (game: 4.1 s), the same list; the 16 km level with the module loaded by hand: ready in 32 s. Owed: a fresh 16 km export.
   - **codex_streaming-fixes (2026-12-13, Windows portable 0.3.11-codex.1).** The Holland sample overrode the
     other level's Lua. Its summary lacked the engine timing suffix and its 1,500 m road radius predicted all
     8,723 objects made at spawn. New exports scope the extension, imports and manifest by Lua build. Check for

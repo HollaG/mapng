@@ -457,6 +457,13 @@ the game's loader (ids taken relative: the game's id counter is global); 2.8 s -
 for all 33,745. Codex's in-game benchmark of the same method: 18.8 s per load (from 383 s), all 33,745 zones in
 order, 1,985 sampled street-name lookups unchanged.
 
+**In game, 2026-12-15 (0.40.6).** A fresh two-chunk streamed export (`mapng_zones_test1`, Kaki Bukit, 3,758 zones,
+3,000 parking spots) loaded through `freeroam_freeroam.startFreeroamByName` as the menu does: the streamer installed
+the loader before the level, zones took 803 ms (the game's loader on the same file: 4,073 ms), the game's loader was
+back at world-ready, and the whole load took about 8 s. The loaded zones were the game's list exactly; the street at
+the car read as before. The 16 km Kaki Bukit level (an older export, the module installed by hand for that load):
+ready 32 s after the start (from 314-447 s), 33,745 zones, sites 6.9 s.
+
 **Scope.** The streamer installs it at `onClientPreStartMission` when the level is its own streamed level (the
 manifest check that holds traffic), and removes it at `onWorldReadyState(2)` and `onClientEndMission`, so editors and
 other levels keep the game's function. The replacement lives on the game's shared sortedList class; with several
