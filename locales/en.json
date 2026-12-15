@@ -716,6 +716,8 @@
       "viewDistanceShort": "How far the game draws the level.",
       "bundleOsm": "Include the map data for bug reports",
       "bundleOsmHint": "Puts the map data the level was built from into it (a few MB the game never reads), so a bug report can be rebuilt on exactly the same data.",
+      "levelMap": "In-game map with search and routing",
+      "levelMapHint": "Replaces the game's M map in this level with the level's own map: its pictures and roads everywhere (also where a streamed level has not loaded yet), search for streets, fuel, charging and bus stops, and GPS routes that drive the game's arrows. Prepared now and kept in the level (a few MB of pictures); nothing is downloaded in the game. After BeamNG.Earth's map.",
       "groundModels": "Ground as models (experimental)",
       "groundModelsHint": "The ground as 3D models instead of BeamNG's terrain, so a level can be any shape. It loads slower, and the terrain editor does not work on it.",
       "streamPackage": "Streamed level (experimental)",
@@ -1509,6 +1511,7 @@
     "otherSettings": "Other settings",
     "otherSettingsValue": "{n} more, under Fine-tuning",
     "bundleOsm": "Include the map data for bug reports",
+    "levelMap": "In-game map with search and routing",
     "tiles": "Tiles",
     "tilesValue": "{n} tiles",
     "road": "Road",
@@ -1717,7 +1720,8 @@
     "curbHeight": "Curb height",
     "curbHeight_low": "Low (8 cm)",
     "curbHeight_flush": "Flush (3 cm)",
-    "bundleOsm": "Include the map data for bug reports"
+    "bundleOsm": "Include the map data for bug reports",
+    "levelMap": "In-game map with search and routing"
   },
   "spawnPoints": {
     "title": "Spawn & quicktravel points",

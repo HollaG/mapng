@@ -711,6 +711,8 @@
       "viewDistanceShort": "Jak daleko gra rysuje poziom.",
       "bundleOsm": "Dołącz dane mapy do zgłoszeń błędów",
       "bundleOsmHint": "Dołącza do poziomu dane mapy, z których go zbudowano (kilka MB, których gra nie czyta), aby zgłoszenie błędu można było odtworzyć na dokładnie tych samych danych.",
+      "levelMap": "Mapa w grze z wyszukiwaniem i trasami",
+      "levelMapHint": "Zastępuje w tym poziomie mapę M gry własną mapą poziomu: zdjęcia i drogi wszędzie (także tam, gdzie poziom strumieniowany jeszcze się nie wczytał), wyszukiwanie ulic, stacji paliw, ładowarek i przystanków oraz trasy GPS ze strzałkami gry. Przygotowana teraz i zapisana w poziomie (kilka MB zdjęć); w grze nic nie jest pobierane. Na wzór mapy BeamNG.Earth.",
       "groundModels": "Podłoże jako modele (eksperymentalne)",
       "groundModelsHint": "Podłoże jako modele 3D zamiast terenu BeamNG, więc poziom może mieć dowolny kształt. Wczytuje się wolniej, a edytor terenu na nim nie działa.",
       "streamPackage": "Poziom strumieniowany (eksperymentalny)",
@@ -1504,6 +1506,7 @@
     "otherSettings": "Inne ustawienia",
     "otherSettingsValue": "jeszcze {n}, w zakładce „Dostrajanie”",
     "bundleOsm": "Dołącz dane mapy do zgłoszeń błędów",
+    "levelMap": "Mapa w grze z wyszukiwaniem i trasami",
     "tiles": "Kafelki",
     "tilesValue": "Kafelki: {n}",
     "road": "Droga",
@@ -1712,7 +1715,8 @@
     "curbHeight": "Wysokość krawężnika",
     "curbHeight_low": "Niska (8 cm)",
     "curbHeight_flush": "Na równo (3 cm)",
-    "bundleOsm": "Dołącz dane mapy do zgłoszeń błędów"
+    "bundleOsm": "Dołącz dane mapy do zgłoszeń błędów",
+    "levelMap": "Mapa w grze z wyszukiwaniem i trasami"
   },
   "spawnPoints": {
     "title": "Punkty startu i Quicktravel",

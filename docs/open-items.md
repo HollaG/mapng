@@ -69,6 +69,19 @@ is where each item's full text, numbers and file names now live.
 - Mods folder: only the user's levels (verona_way, pacetti_road, RC2K packs); no test levels.
 - No dev servers or background jobs left running.
 
+## Now: the level's own map on M, with search and routing (2026-12-15, branch claude/earth-map)
+
+- **Source:** the user, 2026-12-15: the M map is blank where a streamed level has not loaded; build BeamNG.Earth's
+  map (MIT) into MapNG, prepared at export and self-contained, on its own branch for Astra to review and merge.
+- **Status:** built and unit-tested (node and LuaJIT); seen working in the game on a one-chunk streamed level
+  (2026-12-15: M, pictures, search, route, arrows, arrival, teleport). Default on (Setup: "In-game map with search
+  and routing"). Owed: a many-chunk streamed level, a whole level, the pad (design.md).
+- **Where:** `docs/levelmap/design.md` (design, file formats, decisions, checks owed); `services/levelMapData.js`,
+  `levelMapTiles.js`, `levelMapMerge.js`, `beamngStageLevelMap.js`; `beamng/mapng_levelmap/` (Lua and the UI page);
+  `scripts/levelmap/buildLevelMapMod.mjs`; `tests/levelMap*.test.mjs`.
+- **Done means:** a fresh small level and a streamed one checked in the game (M opens the page, pictures line up,
+  search, a route's arrows to arrival, the pad), then merged into release/enhance-map.
+
 ## Now: a chunked level's overview built from its chunks (2026-12-09, branch release/enhance-map)
 
 - **Source:** the user's 49.152 km Singapore export (1.436, 103.786; 3 x 3 tiles of 8192 px at 2 m/px, 196 chunks), run

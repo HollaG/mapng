@@ -1,0 +1,5 @@
+{
+  "name": "MapNG level map",
+  "version": "0.1.0",
+  "about": "The level's own 2D map on M, with search and GPS routing, prepared at export (docs/levelmap/design.md). After BeamNG.Earth's map (MIT, TecnaGamer)."
+}
