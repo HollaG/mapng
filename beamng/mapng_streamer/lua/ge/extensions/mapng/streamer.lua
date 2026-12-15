@@ -30,6 +30,7 @@ local M = {}
 
 local core = require('mapng/streamcore')
 local gcpace = require('mapng/gcpace')     -- Lua garbage collection pacing (BeamNG.Earth gcpace.lua, MIT)
+local zoneload = require('mapng/zoneload') -- the level's city sites loaded with one sort
 
 local LOG = 'mapngStreamer'
 local function log_(level, msg) if log then log(level, LOG, msg) else print(LOG .. ': ' .. msg) end end
@@ -1116,9 +1117,19 @@ end
 
 -- Before the level loads (freeroam spawns its traffic at camera-ready, which can come before onClientPostStartMission):
 -- a streamed level's traffic is held (BeamNG.Earth core.lua:3733-3738).
+-- The level's road-name zones load with one sort (zoneload.lua: 6-7 min -> about 18 s on the 16 km level); the
+-- game's own loader is back once the world is ready.
 function M.onClientPreStartMission(levelPath)
   local name = type(levelPath) == 'string' and levelPath:match('/levels/([^/]+)/')
-  if name and FS and FS:fileExists('/levels/' .. name .. '/stream/manifest.json') then pcall(holdTraffic) end
+  if name and FS and FS:fileExists('/levels/' .. name .. '/stream/manifest.json') then
+    pcall(holdTraffic)
+    local ok, err = pcall(zoneload.install)
+    if not ok then log_('W', 'one-sort city sites not installed: ' .. tostring(err)) end
+  end
+end
+
+function M.onWorldReadyState(state)
+  if state == 2 then pcall(zoneload.uninstall) end
 end
 
 function M.onClientPostStartMission()
@@ -1130,6 +1141,7 @@ function M.onClientPostStartMission()
 end
 
 function M.onClientEndMission()
+  pcall(zoneload.uninstall)
   -- (the player's options back as they chose them, if no graph came)
   if heldTraffic then local h = heldTraffic; heldTraffic = nil; h.opts.trafficMode, h.opts.trafficParked, h.opts.trafficPolice = h.v[1], h.v[2], h.v[3] end
   S = nil

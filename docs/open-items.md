@@ -1,6 +1,6 @@
 # MapNG open items
 
-Last reviewed: 2026-12-14 (streaming: codex_streaming-fixes under test, dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
+Last reviewed: 2026-12-15 (road-name zones: the 6-minute load fixed in code; streaming: codex_streaming-fixes under test, dev ahead of main; **0.3.10 is Latest**, published 2026-12-04 01:42 UTC; release/enhance-map: chunked overview from its chunks)
 
 The short "now" board: current work, what waits on someone, and checks owed on shipped work. The other tracking
 files: `refs/output/backlog.md` holds everything wanted later, by area; `refs/output/releases.md` what shipped;
@@ -235,6 +235,11 @@ is where each item's full text, numbers and file names now live.
     carries over between levels, and says when traffic cannot be held. The installed 0.40.6 freeroam.lua still
     defines spawningOptionsHelper and the editor calls Engine.Debug.getLastPerformanceMetrics. Check both under the
     matching streamer. The user's re-export and load are still needed to measure the folder fix.
+    **Cause found (Codex, 2026-12-15) and fixed in code (claude/fast-zones):** the 33,745 road-name zones in
+    city.sites.json; the game's sortedList sorts the whole list after each one. Six alternating Freeroam loads of the
+    16 km level: 383 s on average with the zones, 4.5 s without (outputs/freeroam-zone-benchmark.csv); one sort at
+    the end: 18.8 s with every name kept (outputs/one-sort-benchmark.csv). The streamer now loads the level's sites
+    that way (zoneload.lua, design.md section 13). Owed: three Freeroam loads of a fresh 16 km export with it.
   - **codex_streaming-fixes (2026-12-13, Windows portable 0.3.11-codex.1).** The Holland sample overrode the
     other level's Lua. Its summary lacked the engine timing suffix and its 1,500 m road radius predicted all
     8,723 objects made at spawn. New exports scope the extension, imports and manifest by Lua build. Check for

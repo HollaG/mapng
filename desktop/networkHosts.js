@@ -61,7 +61,7 @@ export const NETWORK_HOSTS = [
 export const LINKS_ONLY = [
   'www.openstreetmap.org', 'operations.osmfoundation.org', 'www.esri.com', 'www.gpxz.io', 'mapterhorn.com', 'registry.opendata.aws',
   'protomaps.com', 'ko-fi.com', 'zenodo.org', 'tracestrack.com', 'api.tracestrack.com', 'overspan.dev', 'esa-worldcover.org', 'discord.gg', 'opendatacommons.org',
-  'www.w3.org', 'www.khronos.org', 'www.opengis.net', 'www.collada.org', 'x.invalid', 'tiles.mapng.invalid',
+  'www.w3.org', 'www.khronos.org', 'documentation.beamng.com', 'www.opengis.net', 'www.collada.org', 'x.invalid', 'tiles.mapng.invalid',
   // (the credit under the Building textures choice: the textures themselves come from MapNG's own server)
   'ambientcg.com',
 ];

@@ -438,3 +438,32 @@ What BeamNG.Earth found costs the engine's own time, unseen by a Lua budget, and
 
 The load-all (non-streamed) chunked export stays as it was and is the fallback: with the merge of release/enhance-map
 (every chunk road staged for the seam join) it exported the same Holland Village area in 305 s, 429.8 MB, 0 lint errors.
+
+## 13. Road names at load (2026-12-15)
+
+**The cause of the 5-7 minute load.** A streamed level keeps its road names as zones in `city.sites.json` (the 16 km
+Kaki Bukit level: 33,745 zones, 3,000 parking spots). The game loads them at `gameplay_city.onClientStartMission` ->
+`sitesManager.loadSites` -> `sites:onDeserialized` -> `sortedList:onDeserialized`, which calls `create(name)` for each
+entry, and `create` sorts the whole list each time (`lua/ge/extensions/gameplay/util/sortedList.lua`): about n^2/2
+entries sorted. Codex measured it with six alternating Freeroam loads of the same zip: 383 s on average with the zones,
+4.5 s with them skipped; 312-445 s of each slow load was inside the city-sites loader.
+
+**The fix: one sort.** `create` already takes a `skipSort` argument; the game's own loader does not pass it.
+`lua/ge/extensions/mapng/zoneload.lua` replaces `sortedList.onDeserialized` while a streamed MapNG level loads: each
+entry is created with `skipSort`, numbered in file order (`sortOrder`), and the list is sorted once. The result is the
+game's own list: its per-insertion sort leaves entry k at `sortOrder` k (each new object starts at 999999, so sorts
+last). Checked in game on the 16 km level's zones (first 3,000): the same order, names, vertices and old-id map as
+the game's loader (ids taken relative: the game's id counter is global); 2.8 s -> 0.6 s for those 3,000, and 6.1 s
+for all 33,745. Codex's in-game benchmark of the same method: 18.8 s per load (from 383 s), all 33,745 zones in
+order, 1,985 sampled street-name lookups unchanged.
+
+**Scope.** The streamer installs it at `onClientPreStartMission` when the level is its own streamed level (the
+manifest check that holds traffic), and removes it at `onWorldReadyState(2)` and `onClientEndMission`, so editors and
+other levels keep the game's function. The replacement lives on the game's shared sortedList class; with several
+MapNG builds mounted the first to install it owns it and only the owner removes it. If the class is not what the
+module expects, it changes nothing and the level loads the slow way (logged). Tests: `tests/zoneLoad.test.mjs`
+(LuaJIT: the same list as a per-insertion sort, install and removal, a second build, the streamer's hooks).
+
+**Not changed:** the parking-spot checks in `sites:finalizeSites` (8-10 s of the 18 s), the zones themselves, the
+load-all export (no stream manifest, so its levels load the game's way).
+
