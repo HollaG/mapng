@@ -22,6 +22,7 @@ import {
   exportLevelData, exportLevelScript, exportPicturesAndReports, exportLevelAssets, exportCompress,
 } from './beamngStageLevelFiles.js';
 import { exportSceneTree } from './beamngStageScene.js';
+import { exportLevelMap } from './beamngStageLevelMap.js';
 
 /**
  * The six stages the export card shows (components/ui/StageLoader.vue), each
@@ -173,6 +174,7 @@ async function runBeamNGLevelExport(terrainData, center, options, jobLog) {
   await exportFurniture(ex);
   await exportVegetation(ex);
   await exportBundledAssets(ex);
+  await exportLevelMap(ex);
   await exportLevelData(ex);
   await exportLevelScript(ex);
   exportPicturesAndReports(ex);

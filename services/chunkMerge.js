@@ -14,6 +14,8 @@ import { createChunkSceneStaging, liveGroups } from './chunkSceneStaging.js';
 import { PACK_LEVEL_DIR } from './buildingTexturePack.js';
 import { createStreamPackager } from './streamPackage.js';
 import { STREAMER_FILES, STREAMER_VERSION } from './streamerModFiles.generated.js';
+import { LEVEL_MAP_DIR } from './levelMapData.js';
+import { finishChunkedLevelMap } from './levelMapMerge.js';
 
 const LEVEL_WIDE = new Set(['TerrainBlock', 'LevelInfo', 'ScatterSky', 'TimeOfDay', 'CloudLayer', 'SkyBox', 'Sun', 'WaterPlane', 'SpawnSphere', 'CameraBookmark', 'BeamNGWorldIconsRenderer', 'CubemapData', 'Precipitation', 'Forest', 'ForestWindEmitter', 'GroundCover', 'TerrainMaterialSet', 'SFXEmitter']);
 const LINES = new Set(['DecalRoad', 'River', 'MeshRoad']);
@@ -263,6 +265,8 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
   // that is not at the level's root, so in the game's map the roads stood far off any picture (user, road mode,
   // 2026-11-24). Every chunk's tile is kept, its picture under chunks/<key>/, its corner moved with the chunk)
   let info = null; const minimap = [];
+  // (the level map's parts, one per chunk (services/beamngStageLevelMap.js), joined at finish into the level's map)
+  const mapParts = [];
   async function add(c) {
     if (!Number.isFinite(Number(c.minHeight))) throw new Error(`chunk ${c.key} has no lowest height: it cannot be set at its height in the level`);
     if (ref === null) ref = Number(c.minHeight);
@@ -272,6 +276,10 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
     for (const name of Object.keys(c.zip.files)) {
       const f = c.zip.files[name]; if (f.dir || !name.startsWith(from)) continue;
       const rel = name.slice(from.length);
+      if (rel === `${LEVEL_MAP_DIR}/part.json`) {
+        mapParts.push({ ...JSON.parse(await f.async('string')), key: c.key, dx, dy, dz });
+        continue;
+      }
       const isItems = rel.endsWith('items.level.json');
       const isForest = /^forest\/.*\.forest4\.json$/.test(rel);
       if (isItems || isForest) {
@@ -485,6 +493,7 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       else await put(path, linesBytes(lines));
     }
     for (const [path, obj] of materials) await put(path, JSON.stringify(obj, null, 2));
+    if (mapParts.length) await finishChunkedLevelMap(mapParts, { put, levelName, streamed: !!packager, log });
     if (packager) {
       await packager.finish({ putStream: sink.putStream || null });
       // (the streamer itself, at the zip's root as any mod's Lua: the level carries the streamer it was made for)

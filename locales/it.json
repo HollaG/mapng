@@ -711,6 +711,8 @@
       "viewDistanceShort": "Fin dove il gioco disegna il livello.",
       "bundleOsm": "Includi i dati della mappa per le segnalazioni",
       "bundleOsmHint": "Inserisce nel livello i dati della mappa da cui è stato costruito (pochi MB mai letti dal gioco), così una segnalazione di bug può essere ricostruita esattamente sugli stessi dati.",
+      "levelMap": "Mappa in gioco con ricerca e percorsi",
+      "levelMapHint": "Sostituisce in questo livello la mappa M del gioco con la mappa del livello: immagini e strade ovunque (anche dove un livello in streaming non è ancora caricato), ricerca di strade, distributori, colonnine di ricarica e fermate bus, e percorsi GPS con le frecce del gioco. Preparata ora e tenuta nel livello (alcuni MB di immagini); in gioco non si scarica nulla. Ispirata alla mappa di BeamNG.Earth.",
       "groundModels": "Terreno come modelli (sperimentale)",
       "groundModelsHint": "Il terreno come modelli 3D invece del terreno di BeamNG, così un livello può avere qualsiasi forma. Si carica più lentamente e l'editor del terreno non funziona su di esso.",
       "streamPackage": "Livello in streaming (sperimentale)",
@@ -1504,6 +1506,7 @@
     "otherSettings": "Altre impostazioni",
     "otherSettingsValue": "altre {n}, in «Regolazione fine»",
     "bundleOsm": "Includi i dati della mappa per le segnalazioni",
+    "levelMap": "Mappa in gioco con ricerca e percorsi",
     "tiles": "Riquadri",
     "tilesValue": "{n} riquadri",
     "road": "Strada",
@@ -1712,7 +1715,8 @@
     "curbHeight": "Altezza del cordolo",
     "curbHeight_low": "Basso (8 cm)",
     "curbHeight_flush": "A raso (3 cm)",
-    "bundleOsm": "Includi i dati della mappa per le segnalazioni"
+    "bundleOsm": "Includi i dati della mappa per le segnalazioni",
+    "levelMap": "Mappa in gioco con ricerca e percorsi"
   },
   "spawnPoints": {
     "title": "Punti di partenza e Quicktravel",

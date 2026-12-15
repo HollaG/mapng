@@ -26,6 +26,8 @@ const FIELDS = [
   ['curbHeight', 'mapng_beamNGCurbHeight', (r) => (CURB_HEIGHTS.includes(r) ? r : 'standard'), String],
   ['safeCaps', 'mapng_beamNGSafeCaps', (r) => r !== 'false', String],
   ['bundleOsm', 'mapng_beamNGBundleOsm', (r) => r !== 'false', String],
+  // (the level's own map on M, with search and routing: services/beamngStageLevelMap.js, docs/levelmap/design.md)
+  ['levelMap', 'mapng_beamNGLevelMap', (r) => r !== 'false', String],
   ['groundModels', 'mapng_beamNGGroundModels', (r) => r === 'true', String],
   // (a level built in pieces, written as a streamed level: services/streamPackage.js, docs/streaming/README.md)
   ['streamPackage', 'mapng_beamNGStreamPackage', (r) => r === 'true', String],

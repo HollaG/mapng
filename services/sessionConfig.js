@@ -72,6 +72,7 @@ export const EXPORT_FIELDS = [
   ['roadSurface', 'mapng_beamNGRoadSurface', ['decal', 'mesh', 'hero'], 'decal'],   // (experimental: mesh, meshRoads.js; hero, heroRoadsLua.js)
   ['decalSidewalks', 'mapng_beamNGDecalSidewalks', 'bool', false],   // (on: sidewalks as flat decals, exportBeamNGLevel.js sidewalkStyle)
   ['bundleOsm', 'mapng_beamNGBundleOsm', 'bool', true],
+  ['levelMap', 'mapng_beamNGLevelMap', 'bool', true],   // (the level's own map on M: services/beamngStageLevelMap.js)
   ['groundModels', 'mapng_beamNGGroundModels', 'bool', false],   // (experimental: the ground as models, no TerrainBlock)   // (on: the map data in the level for bug reports, exportBeamNGLevel.js addSourceData)
   ['followSurvey', 'mapng_beamNGFollowSurvey', 'bool', true],   // (on: every road at the lidar survey's slope; off: tertiary and smaller only, structures/profileSolve.js)
   ['assumeParking', 'mapng_beamNGAssumeParking', 'bool', false],   // (on: a parking lane each side of town streets with no parking tags, services/roadWidth.js)
@@ -101,7 +102,7 @@ const LIST_KINDS = { contentList: sanitizeContentOff, tagList: sanitizeExcludeTa
 /** Whether a field holds a list (stored as JSON; not counted in the settings stats). */
 export const isListField = ([, , kind]) => Object.hasOwn(LIST_KINDS, kind);
 // (not counted in the settings stats: public/data.html lists every counted setting)
-const NOT_COUNTED = new Set(['pavedAreasRounded', 'gameTextureGround', 'buildingTextures', 'fallbackSource', 'contentOff', 'excludeTags', 'basicPreset', 'viewDistance', 'assumeParking', 'followSurvey', 'bundleOsm', 'groundModels', 'decalSidewalks', 'curbHeight']);
+const NOT_COUNTED = new Set(['pavedAreasRounded', 'gameTextureGround', 'buildingTextures', 'fallbackSource', 'contentOff', 'excludeTags', 'basicPreset', 'viewDistance', 'assumeParking', 'followSurvey', 'bundleOsm', 'levelMap', 'groundModels', 'decalSidewalks', 'curbHeight']);
 export const isCountedField = (field) => !NOT_COUNTED.has(field[0]) && !isListField(field);
 
 /** Data-part settings kept outside the run configuration: [name, key, kind, default]. */
@@ -333,7 +334,7 @@ export function sanitizeSessionConfig(config) {
 
 // (the fields of a config that have a row of their own in the dialog; the rest are counted)
 const OTHER_TOP_FIELDS = ['zoom', 'gapFillSource', 'fallbackSource', 'elevationUnitOverride', 'overtureBuildings', 'workflow'];
-const DESCRIBED_EXPORT_FIELDS = new Set(['baseTexture', 'buildings', 'water', 'trees', 'rocks', 'roads', 'basicPreset', 'contentOff', 'excludeTags', 'forestDensity', 'assumeParking', 'followSurvey', 'bundleOsm', 'decalSidewalks', 'curbHeight', 'viewDistance', 'bridges', 'tunnels', 'measuredBridgeHeights', 'terrainEdits', 'shapeRoads', 'shapeBridges', 'shapeOverpasses', 'shapeTunnels', 'shapeExtras', 'shapeDetail', 'backdrop', 'safeCaps', 'roadSurface']);
+const DESCRIBED_EXPORT_FIELDS = new Set(['baseTexture', 'buildings', 'water', 'trees', 'rocks', 'roads', 'basicPreset', 'contentOff', 'excludeTags', 'forestDensity', 'assumeParking', 'followSurvey', 'bundleOsm', 'levelMap', 'decalSidewalks', 'curbHeight', 'viewDistance', 'bridges', 'tunnels', 'measuredBridgeHeights', 'terrainEdits', 'shapeRoads', 'shapeBridges', 'shapeOverpasses', 'shapeTunnels', 'shapeExtras', 'shapeDetail', 'backdrop', 'safeCaps', 'roadSurface']);
 
 /**
  * Rows [{ section, label, value, warn? }] describing a config, with label and
@@ -398,6 +399,7 @@ export function describeSessionConfig(config, { hasGpxzKey = false } = {}) {
     if (advanced && e.assumeParking === true) add('export', 'config.assumeParking', { valueKey: 'config.on' });
     if (advanced && e.followSurvey === false) add('export', 'config.followSurvey', { valueKey: 'config.off' });
     if (advanced && e.bundleOsm === false) add('export', 'config.bundleOsm', { valueKey: 'config.off' });
+    if (e.levelMap === false) add('export', 'config.levelMap', { valueKey: 'config.off' });
     if (advanced && e.decalSidewalks === true) add('export', 'config.decalSidewalks', { valueKey: 'config.on' });
     if (advanced && e.decalSidewalks !== true && e.curbHeight && e.curbHeight !== 'standard') add('export', 'config.curbHeight', { valueKey: `exportPanel.ui.curbHeight_${e.curbHeight}` });
     if (advanced && e.viewDistance && String(e.viewDistance) !== 'auto') add('export', 'config.viewDistance', { value: `${Number(e.viewDistance) / 1000} km` });

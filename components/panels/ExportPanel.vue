@@ -996,6 +996,7 @@ const beamNGAssumeParking = setup.assumeParking;
 // every road follows the slope the lidar survey measured, main roads too (off: tertiary and smaller only)
 const beamNGFollowSurvey = setup.followSurvey;
 const beamNGBundleOsm = setup.bundleOsm;
+const beamNGLevelMap = setup.levelMap;
 // (experimental, off unless switched on: the ground as models, no TerrainBlock: exportBeamNGLevel.js groundAsModels)
 const beamNGGroundModels = setup.groundModels;
 const beamNGStreamPackage = setup.streamPackage;
@@ -2482,6 +2483,7 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
       assumeParking: advanced && beamNGAssumeParking.value,
       roadsFollowSurvey: advanced ? beamNGFollowSurvey.value : true,
       bundleOsm: advanced ? beamNGBundleOsm.value : true,
+      levelMap: beamNGLevelMap.value !== false,
       groundAsModels: advanced && beamNGGroundModels.value,
       streamPackage: advanced && beamNGStreamPackage.value,
       sidewalkStyle: advanced && beamNGDecalSidewalks.value ? 'decal' : 'mesh',
@@ -2530,6 +2532,7 @@ const handleBeamNGLevelExport = async ({ keepCheck = false } = {}) => {
       assumeParking: advanced && beamNGAssumeParking.value,
       roadsFollowSurvey: advanced ? beamNGFollowSurvey.value : true,
       bundleOsm: advanced ? beamNGBundleOsm.value : true,
+      levelMap: beamNGLevelMap.value !== false,
       groundAsModels: advanced && beamNGGroundModels.value,
       streamPackage: advanced && beamNGStreamPackage.value,
       sidewalkStyle: advanced && beamNGDecalSidewalks.value ? 'decal' : 'mesh',

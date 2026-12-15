@@ -711,6 +711,8 @@
       "viewDistanceShort": "Hasta dónde dibuja el juego el nivel.",
       "bundleOsm": "Incluir los datos del mapa para informes de errores",
       "bundleOsmHint": "Incluye en el nivel los datos del mapa con los que se construyó (unos pocos MB que el juego nunca lee), para poder reconstruir un informe de error con exactamente los mismos datos.",
+      "levelMap": "Mapa en el juego con búsqueda y rutas",
+      "levelMapHint": "Sustituye en este nivel el mapa M del juego por el mapa propio del nivel: sus imágenes y carreteras en todas partes (también donde un nivel por streaming aún no se ha cargado), búsqueda de calles, gasolineras, puntos de carga y paradas de autobús, y rutas GPS con las flechas del juego. Se prepara ahora y se guarda en el nivel (unos MB de imágenes); en el juego no se descarga nada. Basado en el mapa de BeamNG.Earth.",
       "groundModels": "Suelo como modelos (experimental)",
       "groundModelsHint": "El suelo como modelos 3D en lugar del terreno de BeamNG, así un nivel puede tener cualquier forma. Carga más lento y el editor de terreno no funciona en él.",
       "streamPackage": "Nivel por streaming (experimental)",
@@ -1504,6 +1506,7 @@
     "otherSettings": "Otros ajustes",
     "otherSettingsValue": "{n} más, en «Ajuste fino»",
     "bundleOsm": "Incluir los datos del mapa para informes de errores",
+    "levelMap": "Mapa en el juego con búsqueda y rutas",
     "tiles": "Teselas",
     "tilesValue": "{n} teselas",
     "road": "Carretera",
@@ -1712,7 +1715,8 @@
     "curbHeight": "Altura del bordillo",
     "curbHeight_low": "Bajo (8 cm)",
     "curbHeight_flush": "A ras (3 cm)",
-    "bundleOsm": "Incluir los datos del mapa para informes de errores"
+    "bundleOsm": "Incluir los datos del mapa para informes de errores",
+    "levelMap": "Mapa en el juego con búsqueda y rutas"
   },
   "spawnPoints": {
     "title": "Puntos de inicio y Quicktravel",
