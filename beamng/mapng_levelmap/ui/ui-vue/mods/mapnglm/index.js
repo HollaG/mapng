@@ -1,9 +1,8 @@
 // MapNG level map: the map page as a route of its own (the game's ui/ui-vue/mods/README.md "Standalone routes"),
 // opened by levelmap.lua (M and the pause menu's Map in a MapNG level). After BeamNG.Earth's index.js (MIT).
 // 'mapnglm' is this build's own name (scripts/levelmap/buildLevelMapMod.mjs): each MapNG build registers its own.
-import { useBridge } from "@/bridge"
+import { lua } from "@/bridge"
 
-const { lua } = useBridge()
 const SOURCE = "mapnglm.routes"
 let registered = false
 

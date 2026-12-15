@@ -107,7 +107,14 @@ export function searchPlaces(places, query, { nx = 0, ny = 0, limit = 30, kinds 
     hits.push({ kind: p[0], name: p[1], x: p[2], y: p[3], d, starts: n.startsWith(q) ? 0 : 1 })
   }
   hits.sort((a, b) => a.starts - b.starts || a.d - b.d)
-  return hits.slice(0, limit)
+  // (one street kept in pieces, or a stop mapped on both sides: once, the nearest, within 300 m)
+  const kept = []
+  for (const h of hits) {
+    if (kept.some(k => k.kind === h.kind && k.name === h.name && Math.hypot(k.x - h.x, k.y - h.y) < 300)) continue
+    kept.push(h)
+    if (kept.length >= limit) break
+  }
+  return kept
 }
 
 /** A value as a Lua literal (numbers, strings, booleans, arrays and tables of them) for bngApi.engineLua */

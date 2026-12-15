@@ -128,7 +128,27 @@ coarser stand-in is a possible later improvement).
   route, one-way streets, private roads, stops, pins, projection); the extension with the engine faked (M taken over
   in its own level only, given back in career and on leaving, pause while open, route, GPS pins, stop reached,
   arrival, reroute when off the route, teleport onto the road).
-- **Owed (needs the game, not run: Codex had BeamNG in use):** a fresh export of a small level and a streamed one;
-  M opens the page; pictures line up with the roads and the car; search; a route's arrows in the game; the pad's
-  moves; the page's look in the game's UI scale; the tile step in the desktop runner (canvas, timing, size).
+- **In the game, 2026-12-15** (a streamed level of one 3.5 km chunk from the Kaki Bukit project, exported with this
+  branch's runner; BeamNG 0.40):
+  - The extension activated in its level and took over M; M opened the page and closed it; the game paused while open.
+  - Satellite pictures lined up with the roads (also checked on a plot of the zip's tiles and roads.json).
+  - The page opened centred on the car.
+  - Search found "Sunrise Way / Avenue / Drive / Lane", nearest first.
+  - "Go here" planned 434 m along the right carriageway (graph read in 0.02 s, route in 0 ms).
+  - The game's blue arrows ran along the road, and its navigation app showed the distance.
+  - Teleport put the car on the road; arrival cleared the route and the arrows.
+  - Street style and the bus-stop layer were seen.
+- **Found and fixed in the game:**
+  - Lua's empty table arrives in the page as `{}`, not `[]` (the page stopped drawing).
+  - The page opened on the whole level, not the car.
+  - The game's bottom bar and corner icons covered the route panel and the style buttons.
+  - The page could close without telling Lua (a UI reload), leaving the game paused: the extension now resumes
+    after 3 s without the page's poll.
+  - A street kept in pieces showed twice in search.
+- **Owed:**
+  - A many-chunk streamed level (the parts' join across seams in the game).
+  - A level made whole.
+  - The pad's moves.
+  - Rerouting while driving.
+  - The dark style.
 - **Owed (data):** the routing graph on a 16 km Singapore level: size of graph.json and the time to read it in Lua.

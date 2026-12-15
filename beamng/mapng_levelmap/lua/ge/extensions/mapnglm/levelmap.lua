@@ -21,11 +21,12 @@ M.LOOKAHEAD_M = 1500
 M.LOOKAHEAD_STREAMED_M = 600      -- a streamed level's road graph is the loaded window only
 M.RETARGET_M = 150
 M.SNAP_M = 400
+M.PAGE_GONE_S = 3            -- the page asks for uiState every 0.5 s: this long without it, it is closed
 
 local st = {
   active = false, level = nil, dir = nil, info = nil, graph = nil, graphTried = false,
   open = false, pausedByUs = false, swapped = nil, ctl = nil,
-  route = nil, rev = 0, stops = {}, gpsClock = 0, lastPlan = -1e9, pinAt = nil, message = nil,
+  route = nil, rev = 0, stops = {}, gpsClock = 0, lastPlan = -1e9, pinAt = nil, message = nil, sincePing = 0,
 }
 M._state = function() return st end
 
@@ -151,6 +152,7 @@ end
 -- The page opened or closed (LevelMap.vue): the game waits while the map is open, as the stock map does
 function M.mapOpened(on)
   st.open = on and true or false
+  st.sincePing = 0
   local sta = rawget(_G, 'simTimeAuthority')
   if st.open then
     if sta and sta.getPause and not sta.getPause() then pcall(sta.pause, true); st.pausedByUs = true end
@@ -274,6 +276,7 @@ end
 -- Polled by the page every 0.5 s
 function M.uiState()
   if not st.active then return { active = false } end
+  st.sincePing = 0
   local pl = player()
   local r = st.route
   local stops = {}
@@ -349,6 +352,11 @@ function M.onUpdate(dtReal)
   -- (the freeroam big map extension may load after us, and career may start: checked as we go)
   local want = not careerActive()
   if want ~= (st.swapped ~= nil) then redirect(want) end
+  -- (the page gone without saying so (the UI reloaded, another screen took over): the game not left paused)
+  if st.open then
+    st.sincePing = st.sincePing + (dtReal or 0)
+    if st.sincePing > M.PAGE_GONE_S then log('W', 'map page gone without closing: resuming'); M.mapOpened(false) end
+  end
   st.gpsClock = st.gpsClock + (dtReal or 0)
   if st.gpsClock >= M.CHECK_S then
     st.gpsClock = 0

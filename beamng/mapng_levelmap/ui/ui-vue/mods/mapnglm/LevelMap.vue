@@ -79,10 +79,13 @@ import { useEvents } from "@/services/events"
 import { words } from "./i18n.js"
 import { toScreen, toLevel, zoomAt, fitBox, tilesFor, latLngAt, formatLatLng, formatDistance, formatDuration, decodeRoads, searchPlaces, luaLiteral } from "./mapmath.js"
 
-const EXT = "extensions.mapnglm_levelmap"
+// (the extension's global; guarded as BeamNG.Earth's EarthMap.vue does, so a call before it loads answers nil)
+const EXT = "mapnglm_levelmap"
 const call = expr => new Promise(resolve => {
-  try { window.bngApi.engineLua(`${EXT}.${expr}`, resolve) } catch (e) { resolve(null) }
+  try { window.bngApi.engineLua(`${EXT} and ${EXT}.${expr} or nil`, resolve) } catch (e) { resolve(null) }
 })
+// (Lua's empty table arrives as {}, and a list as an array: a list either way)
+const list = v => (Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : [])
 
 const rootEl = ref(null); const cv = ref(null)
 const state = reactive({ active: false, info: null, player: null, route: null, stops: [], rev: -1, lang: "en", units: "metric", gameMap: false })
@@ -404,18 +407,21 @@ async function refresh() {
   const s = await call("uiState()")
   if (!s) return
   const first = !state.info && s.info
-  Object.assign(state, { active: s.active, info: s.info || null, player: s.player || null, route: s.route || null, stops: s.stops || [], lang: s.lang || "en", units: s.units || "metric", gameMap: !!s.gameMap })
+  if (s.info) s.info = { ...s.info, images: list(s.info.images), attribution: list(s.info.attribution) }
+  Object.assign(state, { active: s.active, info: s.info || null, player: s.player || null, route: s.route || null, stops: list(s.stops), lang: s.lang || "en", units: s.units || "metric", gameMap: !!s.gameMap })
   if (first) {
     roadNames = []
     if (!hasImages.value) style.value = "street"
     view = fitBox(view.w, view.h, s.info.box)
-    if (s.player) { view.cx = s.player.x; view.cy = s.player.y; view.s = Math.max(view.s, 0.25) }
+    // (opened on the car, about 2.5 km across, as a driver's map; the whole level a few wheel turns out)
+    if (s.player) { view.cx = s.player.x; view.cy = s.player.y; view.s = Math.max(view.s, view.w / 2500) }
     await loadData()
   }
   if (s.rev !== routeRev) {
     routeRev = s.rev
     const line = await call("uiRouteLine()")
-    routeLine = line?.pts || null
+    const pts = list(line?.pts)
+    routeLine = pts.length ? pts : null
   }
   dirty = true
 }
@@ -458,11 +464,11 @@ onBeforeUnmount(() => {
 .lm-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lm-dist { color: #adb5bd; font-size: 11px; }
 .lm-none { padding: 8px 10px; color: #adb5bd; }
-.lm-tools { position: absolute; top: 14px; right: 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.lm-tools { position: absolute; top: 56px; right: 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 .lm-group { background: rgba(20, 22, 28, 0.88); border-radius: 6px; padding: 4px 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 420px; }
 .lm-group label { margin: 0 4px; white-space: nowrap; }
 .lm-label { color: #adb5bd; margin-right: 4px; }
-.lm-route { position: absolute; left: 14px; bottom: 40px; width: 300px; background: rgba(20, 22, 28, 0.9); border-radius: 6px; padding: 8px 10px; }
+.lm-route { position: absolute; left: 14px; bottom: 96px; width: 300px; background: rgba(20, 22, 28, 0.9); border-radius: 6px; padding: 8px 10px; }
 .lm-title { font-weight: bold; margin-bottom: 4px; }
 .lm-sum { font-size: 15px; margin: 4px 0; }
 .lm-note { color: #adb5bd; }
@@ -473,7 +479,7 @@ onBeforeUnmount(() => {
 .lm-x { padding: 0 6px !important; }
 .lm-pop { position: absolute; transform: translate(-50%, calc(-100% - 12px)); background: rgba(20, 22, 28, 0.96); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; min-width: 150px; }
 .lm-popname { font-weight: bold; padding: 2px 4px 4px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lm-foot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 16px; padding: 5px 12px; background: rgba(15, 17, 22, 0.85); font-size: 11px; color: #ced4da; }
+.lm-foot { position: absolute; left: 0; right: 0; bottom: 64px; display: flex; gap: 16px; padding: 5px 12px; background: rgba(15, 17, 22, 0.85); font-size: 11px; color: #ced4da; }
 .lm-help { flex: 1; text-align: center; color: #868e96; }
 .lm-credit { color: #868e96; }
 .lm-loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(20, 22, 28, 0.9); padding: 10px 16px; border-radius: 6px; }

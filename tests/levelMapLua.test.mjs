@@ -162,6 +162,9 @@ local ans = M.uiRoute({ { x = 0, y = 0, name = 'Centre' }, { x = 0, y = 400, nam
 print('route', tostring(ans.ok), string.format('%.0f', ans.length))
 M.mapOpened(false)
 print('resumed', tostring(paused))
+-- the page gone without closing (the UI reloaded): the game not left paused
+M.mapOpened(true); M.uiState(); M.onUpdate(1); local still = paused; M.onUpdate(2.5)
+print('watchdog', tostring(still), tostring(paused), tostring(M._state().open))
 local st = M.uiState()
 print('state', st.level, #st.stops, string.format('%.0f', st.route.left))
 print('line', #M.uiRouteLine().pts >= 4)
@@ -200,6 +203,7 @@ print('left', stockToggled, tostring(M._state().active))
   assert.deepEqual(line('paused'), ['true']);
   assert.deepEqual(line('route'), ['true', '1000']);
   assert.deepEqual(line('resumed'), ['false']);
+  assert.deepEqual(line('watchdog'), ['true', 'false', 'false']);
   assert.deepEqual(line('state'), ['lmtest', '2', '1000']);
   assert.deepEqual(line('line'), ['true']);
   assert.deepEqual(line('pins'), ['4', '0', '400']);

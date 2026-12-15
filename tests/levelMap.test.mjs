@@ -208,7 +208,7 @@ test('the map mod module is up to date and scoped to its own name', () => {
   assert.ok(lua.includes(`M.MOD = '${LEVEL_MAP_MOD_ID}'`));
   assert.ok(lua.includes(`require('${LEVEL_MAP_MOD_ID}/routecore')`));
   assert.ok(LEVEL_MAP_MOD_FILES[`scripts/${LEVEL_MAP_MOD_ID}_levelmap/modScript.lua`].includes(`'${LEVEL_MAP_MOD_ID}_levelmap'`));
-  assert.ok(LEVEL_MAP_MOD_FILES[`ui/ui-vue/mods/${LEVEL_MAP_MOD_ID}/LevelMap.vue`].includes(`extensions.${LEVEL_MAP_MOD_ID}_levelmap`));
+  assert.ok(LEVEL_MAP_MOD_FILES[`ui/ui-vue/mods/${LEVEL_MAP_MOD_ID}/LevelMap.vue`].includes(`const EXT = "${LEVEL_MAP_MOD_ID}_levelmap"`));
 });
 
 test('the map page: view, tiles, coordinates, search, Lua literals and its words', () => {
@@ -238,6 +238,8 @@ test('the map page: view, tiles, coordinates, search, Lua literals and its words
   assert.deepEqual(mm.searchPlaces(places, 'main').map((r) => r.name), ['Main Street', 'Mainz Road', 'Opp Main St']);
   assert.deepEqual(mm.searchPlaces(places, 'main st', { nx: 100 }).map((r) => r.name), ['Main Street', 'Opp Main St']);
   assert.deepEqual(mm.searchPlaces(places, 'shell', { kinds: new Set(['bus_stop']) }), []);
+  const twice = [['street', 'Sunrise Way', 0, 0], ['street', 'Sunrise Way', 250, 0], ['street', 'Sunrise Way', 2000, 0]];
+  assert.deepEqual(mm.searchPlaces(twice, 'sunrise').map((r) => r.x), [0, 2000], 'the same street within 300 m once');
   assert.equal(mm.luaLiteral([{ x: 1.5, y: -2, name: 'a "b"\\' }]), '{{x=1.5,y=-2,name="a \\"b\\"\\\\"}}');
   const roads = mm.decodeRoads({ lines: [[2, 0, 10, 20, 30, -40]] });
   assert.deepEqual([...roads[0].pts], [1, 2, 3, -4]);

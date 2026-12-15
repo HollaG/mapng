@@ -73,8 +73,9 @@ is where each item's full text, numbers and file names now live.
 
 - **Source:** the user, 2026-12-15: the M map is blank where a streamed level has not loaded; build BeamNG.Earth's
   map (MIT) into MapNG, prepared at export and self-contained, on its own branch for Astra to review and merge.
-- **Status:** built and unit-tested (node and LuaJIT); not yet seen in the game. Default on (Setup: "In-game map with
-  search and routing").
+- **Status:** built and unit-tested (node and LuaJIT); seen working in the game on a one-chunk streamed level
+  (2026-12-15: M, pictures, search, route, arrows, arrival, teleport). Default on (Setup: "In-game map with search
+  and routing"). Owed: a many-chunk streamed level, a whole level, the pad (design.md).
 - **Where:** `docs/levelmap/design.md` (design, file formats, decisions, checks owed); `services/levelMapData.js`,
   `levelMapTiles.js`, `levelMapMerge.js`, `beamngStageLevelMap.js`; `beamng/mapng_levelmap/` (Lua and the UI page);
   `scripts/levelmap/buildLevelMapMod.mjs`; `tests/levelMap*.test.mjs`.
