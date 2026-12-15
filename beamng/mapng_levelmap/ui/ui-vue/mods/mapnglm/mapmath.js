@@ -33,11 +33,13 @@ export function tilesFor(v, img, tilePx = 256) {
   // (metres a picture pixel at z; the screen's metres a pixel 1 / s)
   while (z < levels.length - 1 && size / levels[z] < 1 / v.s / 1.5) z++
   const tileM = (tilePx * size) / levels[z]
-  const n = Math.ceil(levels[z] / tilePx)
+  // (tiles cut from the box's north-west corner, as far as the box runs: a chunk at the level's edge is not square,
+  // and its picture is the box, not the square round it)
+  const nx = Math.ceil((levels[z] * bw) / size / tilePx); const ny = Math.ceil((levels[z] * bh) / size / tilePx)
   const [lx0, ly1] = toLevel(v, 0, 0); const [lx1, ly0] = toLevel(v, v.w, v.h)
-  const ox = img.box[0]; const oy = img.box[1] + size // (the picture's north-west corner: its square's top)
-  const tx0 = Math.max(0, Math.floor((lx0 - ox) / tileM)); const tx1 = Math.min(n - 1, Math.floor((lx1 - ox) / tileM))
-  const ty0 = Math.max(0, Math.floor((oy - ly1) / tileM)); const ty1 = Math.min(n - 1, Math.floor((oy - ly0) / tileM))
+  const ox = img.box[0]; const oy = img.box[3]
+  const tx0 = Math.max(0, Math.floor((lx0 - ox) / tileM)); const tx1 = Math.min(nx - 1, Math.floor((lx1 - ox) / tileM))
+  const ty0 = Math.max(0, Math.floor((oy - ly1) / tileM)); const ty1 = Math.min(ny - 1, Math.floor((oy - ly0) / tileM))
   const out = []
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) out.push({ z, tx, ty, x0: ox + tx * tileM, y1: oy - ty * tileM, m: tileM })
   return out

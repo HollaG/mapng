@@ -226,6 +226,14 @@ test('the map page: view, tiles, coordinates, search, Lua literals and its words
   assert.equal(whole.length, 4);
   const close = mm.tilesFor({ w: 256, h: 256, s: 2.048, cx: -437.5, cy: 437.5 }, img);
   assert.equal(close[0].z, 0); assert.equal(close[0].tx, 0); assert.equal(close[0].ty, 0);
+  // (a chunk at the level's edge: 3584 x 2048 m, its tiles cut from its north-west corner as far as the box runs;
+  // the picture's top is the box's north edge, not the top of the square round it)
+  const edge = { box: [0, -2048, 3584, 0], px: 1792, levels: [1792, 896, 448, 224] };
+  const all = mm.tilesFor({ w: 2000, h: 2000, s: 1 / 2, cx: 1792, cy: -1024 }, edge);
+  assert.equal(all[0].z, 0);
+  assert.equal(Math.max(...all.map((t) => t.ty)), 3, 'rows only as far as the box runs (1024 px of 1792)');
+  assert.equal(Math.max(...all.map((t) => t.tx)), 6);
+  assert.equal(all.find((t) => t.ty === 0).y1, 0, 'the first row starts at the box\'s north edge');
   const info = { box: [-500, -500, 500, 500], corners: frame.corners };
   const p = mm.latLngAt(info, 123, -321);
   const want = ll(123, -321);

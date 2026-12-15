@@ -145,8 +145,24 @@ coarser stand-in is a possible later improvement).
   - The page could close without telling Lua (a UI reload), leaving the game paused: the extension now resumes
     after 3 s without the page's poll.
   - A street kept in pieces showed twice in search.
+- **In the game, 2026-12-15, the full level** (the whole 16 km Kaki Bukit project streamed, 25 chunks; exported in
+  42 min, 4.4 GB; map data 28 MB of roads, an 18 MB graph of 54,248 edges, 18,540 places):
+  - The 25 chunk parts joined: pictures and roads line up across every seam (a plot of the zip's files), and the
+    graph runs across them.
+  - M opens on the car; zoomed out, the whole level shows.
+  - An 18 km route across three chunks: graph read in 0.54 s (once), planned in 21 ms.
+  - The arrows run on across a seam; past it, the distance left fell by the distance moved, with no reroute.
+  - Put on a road off the route, it planned again (15.8 km in 16 ms).
+- **Found and fixed on the full level:**
+  - A chunk at the level's edge is not square, and its picture was placed as if it were: the bottom row of chunks
+    drawn 1.5 km north of its place, and tiles past the box's edge asked for (404s in the log).
+  - Zoomed out past the level it became a speck; now it stops just past the whole level.
+  - Fuel and charging icons piled into one blot over a city; now one an 18 px cell.
+  - Roads drawn a class at a time without a pass over all of them per class.
+- **Seen, not the map:** the streamer's terrain composer failed after each teleport
+  (`streamcore.lua:238`): an older MapNG level in the mods folder ships the streamer at the same unscoped path
+  (`lua/ge/extensions/mapng/`) and won. Codex's streamer work (not yet on this branch's base) scopes that folder.
 - **Owed:**
-  - A many-chunk streamed level (the parts' join across seams in the game).
   - A level made whole.
   - The pad's moves.
   - Rerouting while driving.

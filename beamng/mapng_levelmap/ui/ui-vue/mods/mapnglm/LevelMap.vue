@@ -98,7 +98,7 @@ const follow = ref(false)
 const query = ref(""); const pop = ref(null); const busy = ref(false); const error = ref(""); const loading = ref(true)
 const cursorText = ref("")
 let view = { w: 800, h: 600, s: 0.1, cx: 0, cy: 0 }
-let roads = []; let places = []; let routeLine = null; let routeRev = -2
+let roads = []; let roadsByClass = []; let places = []; let routeLine = null; let routeRev = -2
 let dirty = true; let raf = 0; let poll = 0
 const hasImages = computed(() => !!state.info?.images?.length)
 
@@ -119,6 +119,9 @@ async function readJson(name) {
 async function loadData() {
   const [r, p] = await Promise.all([readJson("roads.json"), readJson("places.json")])
   roads = decodeRoads(r)
+  // (drawn a class at a time: each class's lines found once, not by a pass over every road per class)
+  roadsByClass = Array.from({ length: 9 }, () => [])
+  for (const rd of roads) (roadsByClass[rd.c] || roadsByClass[5]).push(rd)
   roadNames = r?.names || []
   places = p?.places || []
   loading.value = false
@@ -193,8 +196,8 @@ function draw() {
       ctx.lineWidth = Math.max(cls === 7 ? 0.8 : 1.2, Math.min(wd * v.s, 40))
       if (cls === 8) ctx.setLineDash([6, 4]); else ctx.setLineDash([])
       ctx.beginPath()
-      for (const r of roads) {
-        if (r.c !== cls || !visible(r)) continue
+      for (const r of roadsByClass[cls] || []) {
+        if (!visible(r)) continue
         const p = r.pts
         let [sx, sy] = toScreen(v, p[0], p[1]); ctx.moveTo(sx, sy)
         for (let i = 2; i < p.length; i += 2) { [sx, sy] = toScreen(v, p[i], p[i + 1]); ctx.lineTo(sx, sy) }
@@ -218,9 +221,14 @@ function draw() {
   const colour = { fuel: "#e8590c", charging: "#2b8a3e", bus_stop: "#1971c2", place: "#862e9c", building: "#5f3dc4" }
   const letter = { fuel: "F", charging: "C", bus_stop: "B", place: "•", building: "•" }
   ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"
+  // (one icon a 18 px cell: zoomed out over a city, a hundred stations otherwise pile into one blot)
+  const taken = new Set()
   for (const p of places) {
     if (!kindOn[p[0]] || p[2] < lx0 || p[2] > lx1 || p[3] < ly0 || p[3] > ly1) continue
     const [sx, sy] = toScreen(v, p[2], p[3])
+    const cell = Math.floor(sx / 18) + "," + Math.floor(sy / 18)
+    if (taken.has(cell)) continue
+    taken.add(cell)
     ctx.fillStyle = colour[p[0]]; ctx.beginPath(); ctx.arc(sx, sy, 7, 0, Math.PI * 2); ctx.fill()
     ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke()
     ctx.fillStyle = "#fff"; ctx.fillText(letter[p[0]], sx, sy + 0.5)
@@ -323,12 +331,17 @@ function pointAt(e) {
   for (const p of places) { const d = Math.hypot(p[2] - x, p[3] - y); if (d < best) { best = d; name = p[1] } }
   return { x, y, sx, sy, name }
 }
+// (zoomed out no further than the whole level with a margin: past that the map is a speck in a blank screen)
+function zoomBy(f, sx, sy) {
+  const minS = state.info ? fitBox(view.w, view.h, state.info.box).s * 0.75 : 0.002
+  view = zoomAt(view, f, sx, sy, minS)
+}
 function onWheel(e) {
   const r = cv.value.getBoundingClientRect()
-  view = zoomAt(view, Math.pow(1.0015, -e.deltaY), e.clientX - r.left, e.clientY - r.top)
+  zoomBy(Math.pow(1.0015, -e.deltaY), e.clientX - r.left, e.clientY - r.top)
   pop.value = null; dirty = true
 }
-function onDbl(e) { const r = cv.value.getBoundingClientRect(); view = zoomAt(view, 2, e.clientX - r.left, e.clientY - r.top); dirty = true }
+function onDbl(e) { const r = cv.value.getBoundingClientRect(); zoomBy(2, e.clientX - r.left, e.clientY - r.top); dirty = true }
 function onContext(e) { pop.value = pointAt(e) }
 function trackCursor(e) {
   if (!state.info || !cv.value) return
@@ -348,7 +361,7 @@ function padStep() {
   const kx = pad.keys[1] - pad.keys[0]; const ky = pad.keys[2] - pad.keys[3]
   view.cx += (pad.lr + kx) * speed; view.cy += (pad.ud + ky) * speed
   const z = pad.zin - pad.zout + pad.zaxis
-  if (z) view = zoomAt(view, Math.pow(2, z * dt * 1.5), view.w / 2, view.h / 2)
+  if (z) zoomBy(Math.pow(2, z * dt * 1.5), view.w / 2, view.h / 2)
   dirty = true
 }
 const events = useEvents()
