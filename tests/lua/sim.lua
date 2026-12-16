@@ -276,6 +276,7 @@ local function frame()
 end
 -- settle at the start, drive the route, settle at the end
 local checks = 0
+local checkedStatics = {}
 local function checkNow()
   checks = checks + 1
   -- every live object is within its radius (with the hysteresis) and every object within its radius is live
@@ -291,6 +292,12 @@ local function checkNow()
         if not o then fail('a live record points at a deleted object') end
         local cr = streamer.radii[e.rec.__k] and streamer.radii[e.rec.__k].collide
         if o and o.pos and e.rec.position and (math.abs(o.pos[1] - (e.rec.position[1] - S.ox)) > 1e-6 or math.abs(o.pos[2] - (e.rec.position[2] - S.oy)) > 1e-6) then fail('an object is not at its place in the current frame') end
+        -- buildings static, everything else 'dynamic' (streamer cfg staticKinds)
+        if o and o.class == 'TSStatic' then
+          local want = e.rec.__k ~= 'building' and '1' or nil
+          if o.fields.dynamic ~= want then fail(string.format('%s made with dynamic %s', tostring(e.rec.__k), tostring(o.fields.dynamic))) end
+          checkedStatics[e.rec.__k] = (checkedStatics[e.rec.__k] or 0) + 1
+        end
         if o and o.class == 'TSStatic' and e.rec.__k == 'ground' and o.fields.collisionType ~= 'None' then fail('a ground model collides') end
         if o and o.class == 'TSStatic' and cr and o.fields.collisionType ~= 'None' and d > core.collideRadius(cr, 0, 0, 2000) * 1.1 + 50 + 14 * speed then fail(string.format('%s collides at %.0f m (solid %s, want %s, queued %s, ct %s, dropping %s)', e.rec.__k, d, tostring(e.solid), tostring(e.solidWant), tostring(e.solidQueued), tostring(o.fields.collisionType), tostring(c.dropping))) end
       end
@@ -451,7 +458,7 @@ if groundCovers() ~= #(man.groundCover or {}) then fail(string.format('%d Ground
 local result = {
   renderRests = st.renderRests or 0, peakDeletes = peakDeletes, frames = frames, created = counts.created, deleted = counts.deleted, maxLive = maxLive, swaps = counts.swaps, reloads = counts.reloads,
   navResets = counts.navResets, items = counts.items, itemsRemoved = counts.itemsRemoved, minInsideBlockM = minInside,
-  errors = S.errors, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navStale = counts.navStale, warmed = streamer._state().stats.warmedTypes or 0, navOutside = counts.navOutside, trafficSetups = counts.trafficSetups, trafficTeleports = counts.trafficTeleports, hitches = streamer._state().stats.hitches, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
+  errors = S.errors, buildingsStatic = checkedStatics.building or 0, checks = checks, fails = #fails, missingTypes = st.missingTypes, vehicleMoves = counts.vehicleMoves, navBad = counts.navBad, navStale = counts.navStale, warmed = streamer._state().stats.warmedTypes or 0, navOutside = counts.navOutside, trafficSetups = counts.trafficSetups, trafficTeleports = counts.trafficTeleports, hitches = streamer._state().stats.hitches, navMaxNodes = counts.navMaxNodes, navBuildMs = st.navBuildMs or 0, grassFlushes = counts.grassFlushes, groundCovers = groundCovers(), origin = '"' .. S.ox .. ',' .. S.oy .. '"',
 }
 local parts = {}
 for k, v in pairs(result) do parts[#parts + 1] = string.format('"%s": %s', k, tostring(v)) end

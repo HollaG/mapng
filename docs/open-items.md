@@ -69,6 +69,20 @@ is where each item's full text, numbers and file names now live.
 - Mods folder: only the user's levels (verona_way, pacetti_road, RC2K packs); no test levels.
 - No dev servers or background jobs left running.
 
+## Now: streamed driving smoothness (2026-12-16, branch codex_streaming-fixes)
+
+- **Done:** buildings are made static, 47 -> 65-69 FPS on the 4 x 4 km drive (docs/streaming/design.md, sections 16-17).
+- **Long frames while driving:** 85-134 over 50 ms a 75 s pass on the .29 export, none non-streamed. First look: Lua
+  time on those frames. Done means: fewer than before the change, on the 4 km and the 16 km level.
+- **Ctrl+L loses the streamer:** after a Lua reload the extension does not come back ("extension unavailable": the mods
+  are not mounted yet), so the next level has no scenery streaming and loads road names the slow way (320 s, 16 km).
+- **CTE southbound bridge b002** starts ~0.45 m above the road (x -5607, y 4656); both export modes.
+- **AI road link at (-5639, 6205)** leads from the CTE flyover to a slip road ~5 m lower; both export modes.
+- **Flyover centre divider (bridge b015)** missing in the streamed export only.
+- **Windows packaging** stops in desktop/scripts/stage.mjs with npm 11.4.2: its lock file lists the canvas packages of
+  other systems (ideallyInert, not installed) and the package check refuses them. The .29 export ran from the bundled
+  runner without a packaged app.
+
 ## Now: the level's own map on M, with search and routing (2026-12-15, branch claude/earth-map)
 
 - **Source:** the user, 2026-12-15: the M map is blank where a streamed level has not loaded; build BeamNG.Earth's

@@ -538,3 +538,48 @@ Same 4,000 m square at 2 m/px, same source replay and bridge options
 - Compare B vs C for building cost and A vs B for net streaming cost. Check the skyline before
   choosing a radius. The target is sustained 40–60 FPS with road names, markings and signals.
   This investigation changes no generator defaults.
+
+## 16. Four-kilometre results (2026-12-16, 0.41.0, builds .28)
+
+Same 2.1 km of expressway (CTE southbound, y 6775 to 4700), a fixed timed line at 115 km/h, ten traffic vehicles with
+car-to-car contact off, BeamNG in front. Data: outputs/four-km-benchmark.csv, views: outputs/four-km-views.jpg.
+
+| | Not streamed | Streamed, 1,800 m | Streamed, 650 m |
+|---|---:|---:|---:|
+| Passes | 3 | 5 | 3 |
+| Average FPS | 87.4 | 47.0 | 63.5 |
+| Worst 1 % of frames, FPS | 62.0 | 14.5 | 17.6 |
+| Frames over 50 ms per pass | 0 | 60-73 | 27-33 |
+| Frames over 100 ms per pass | 0 | 0-2 | 0-1 |
+| Load, first / second | 126 s / 54 s | 11 s / 5 s | same zip |
+
+- Parked on the flyover, streamed: 70 FPS; streamer script off 73; buildings hidden 141; ground hidden 84; props 86.
+  The script is not the standing cost, the buildings are. Streamed has 762 building models in 1,542 objects, normal
+  284 in 1,064. Not proven: that the finer split is the cause. Normal keeps the full skyline and is still faster.
+- Moving costs normal nothing (85 parked, 87 driving); streamed falls from 63-70 to 47: loading work while driving.
+- Streaming follows the car, so free-camera views far from it understate what a driver sees at 650 m.
+- Defects found. Both modes: the CTE southbound bridge b002 starts about 0.45 m above the road (x -5607, y 4656);
+  the AI road link at (-5639, 6205) leads from the flyover to a slip road about 5 m lower. Streamed only: the
+  flyover's centre divider (b015) is missing; a road graph rebuild drops a vehicle's scripted AI path.
+
+## 17. Streamed buildings are static (2026-12-16, .29)
+
+**Cause of the standing cost in section 16.** Not the finer split: the same 447 building tiles round the flyover cost
+almost nothing made by hand (122 FPS parked; none at all 121) and 5 ms a frame made by the streamer (73), same picture.
+Tested one field at a time: `dynamic = 1` is all of it (76 FPS); nightEmissive and collision cost nothing. 256 m tiles,
+as DAE or CDAE, were no faster than 128 m ones. The field came from BeamNG.Earth (farfield.lua:456-461): a static
+object made or removed redraws the sun's cached shadows, ~20 ms here. It counts only when the object is made.
+
+**Change:** `cfg.staticKinds = { building = true }`: buildings are made static, the rest stays dynamic. Same 2.1 km drive:
+
+| | FPS | Median frame | Over 33 ms a pass | Over 50 ms a pass |
+|---|---:|---:|---:|---:|
+| All dynamic (before), 7 passes | 46-47 | 19 ms | 237-266 | 60-73 |
+| All static, 5 passes | 63-70 | 11 ms | 314-457 | 78-97 |
+| Buildings static, patched .28, 3 passes | 66-69 | 11 ms | 251-282 | 63-86 |
+| Buildings static, fresh .29 export, 3 passes | 65-68 | 11 ms | 254-298 | 85-134 |
+| All dynamic, .29, same session, 2 passes | 49-52 | 18 ms | 221-222 | 75 |
+
+Open: stutter is not better, and on the .29 export the frames over 50 ms rose, mostly in Lua time (50-81 a pass
+against 12 for the control in the same session). The cause is not known. Not yet driven on the 16 km level.
+Data: outputs/buildings-fix-benchmark.csv; views: outputs/buildings-fix-views.jpg.

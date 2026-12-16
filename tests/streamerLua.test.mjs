@@ -262,6 +262,8 @@ test('a drive across a package with the engine faked: things come and go with th
     // the AI's road graph: built here and handed over every ~400 m of driving (map.reset() parsing the scene took 440 ms
     // in game), never empty where there are roads, every node and edge well formed (tests/lua/sim.lua navBad)
     assert.ok(out.navMaxNodes > 0, 'a road graph was handed to the game');
+    // (buildings not 'dynamic', the cost of every frame they are in view; the rest is: sim.lua checks each object)
+    assert.ok(out.buildingsStatic > 0, 'the buildings were checked');
     let driven = 0; let lastAt = null; const gaps = [];
     for (let i = 1; i < trace.length; i++) {
       driven += Math.hypot(trace[i].x - trace[i - 1].x, trace[i].y - trace[i - 1].y);

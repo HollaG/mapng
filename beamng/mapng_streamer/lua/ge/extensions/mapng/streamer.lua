@@ -48,6 +48,11 @@ M.cfg = {
   roadsOverObjects = nil,
   groundDecalType = nil,
   dynamicStatics = true,   -- TSStatics 'dynamic' (farfield.lua:456-461)
+  -- ... but not these kinds. A 'dynamic' TSStatic costs on every frame it is in view (447 building tiles: 13.2 ms a
+  -- frame against 8.2 ms, same picture, 0.41.0); a static one costs one redraw of the sun's cached shadows (~20 ms)
+  -- when it is made or removed. Buildings are most of what is in view and few of what is made. Read when an object
+  -- is made: changing the field later has no effect.
+  staticKinds = { building = true },
   blockLeadS = 4,          -- the block is centred where the car will be this many seconds ahead (follow.lua LOOKAHEAD_S_1024)
   blockRecentreM = nil,    -- ... and moved once the car is this far from its centre (nil: a fifth of its width)
   blockEdgeM = nil,        -- ... at once (in one frame) when the car gets this near its collidable edge (nil: 0.15 of
@@ -355,7 +360,7 @@ local function spawn(rec, solid)
   if COLLIDERS[cls] then
     override = { collisionType = collisionFor(rec, solid) }
     if rec.__k == 'ground' and M.cfg.groundDecalType then override.decalType = M.cfg.groundDecalType end
-    if M.cfg.dynamicStatics then override.dynamic = '1' end
+    if M.cfg.dynamicStatics and not (M.cfg.staticKinds and M.cfg.staticKinds[rec.__k]) then override.dynamic = '1' end
   end
   setFields(o, rec, override)
   -- (set whether or not the line names them: a TSStatic left without a collision type collides, the engine's default)
