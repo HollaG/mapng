@@ -282,6 +282,38 @@ is where each item's full text, numbers and file names now live.
     Peak queue stayed at 471. Both passed eight block swaps without bad navigation links or missing
     objects after settling. The fake clock enforces frame counts but cannot model engine stalls or FPS.
     Compare the same bus route with traffic off and then on. No automatic traffic changes.
+  - **Full .28 checkpoint (2026-12-16, 0.41.0).** 25 chunks, 17,347 saved inputs, no downloads,
+    6,998,620,918 bytes. All 10,027 heads reference valid signals. All 17 previous seam failures
+    have linked heads within 1 mm. Verified four in game on the two-chunk export, including the same
+    head lit red then green. The 16 km Freeroam loads took 16.745, 11.360 and 11.803 s,
+    with 33,745 zones and zero map-node errors. First observed empty create queues 38–46 s after
+    request at 5 s polling. Two southbound expressway passes through y=6200 with ten traffic vehicles
+    averaged 27.0 and 27.5 FPS. One hitch per pass (110 and 104 ms, Render 84 and 82 ms).
+    On .26 with ten vehicles the 450 m controls had 11 and 14 hitches vs 1 and 0 at 300 m.
+    Automated runs levelled off near 30 FPS even stationary. Recheck foreground FPS on this machine.
+    Plain grey patches visible at the test junction. No claim that AI obeys every phase.
+    Tests: 1,829 pass with Windows Node 26 and LuaJIT. Node 24 redirect-guard exit failure unchanged.
+  - **Streaming checks (.26 to .28, 2026-12-16, BeamNG 0.41).** .26 replayed 25 chunks from 17,347
+    saved inputs. Three Freeroam loads logged 17.622, 11.856 and 14.789 s. Each kept all 33,745
+    zones. Scenery queues took longer to empty. No map-node errors on those loads. Light heads now
+    link directly from streamed IDs. On the test route the 62-signal refresh fell from 322 ms
+    to 9.6 ms. Saw green and amber on the same head. Overlapping phase starts count towards
+    the maximum end time. .27 reduces only projected decal range to 300 m. Longer no-traffic
+    route trials on .26 with that temporary cap had 1, 0 and 2 hitches over 100 ms versus 4 and 4
+    on 450 m controls. One interrupted run excluded. The .27 fresh drive stopped early with
+    22 hitches and the repeat finished with none. Cold streaming and steady FPS remain open.
+    The full .26 ZIP had 17 of 10,026 signal heads across a chunk seam from the owning stop line.
+    .28 keeps heads with their signal and stops projecting two non-drivable invisible fragments.
+  - **Driving checkpoint (.25, 2026-12-15, codex_streaming-fixes).** The .20 drive log was truncated.
+    Last 200 s outside paused windows averaged 26.9 FPS at 99.7% sim speed with ten traffic vehicles.
+    Of 13 hitches above 100 ms, the largest two included a terrain swap plus LuaGC and a graph rebuild.
+    .25 times map.reset separately and skips optional GC steps during swaps, resets and signal setup.
+    The drive trace in /temp/mapng_stream/drive.log batches summaries, vehicle names and hitches.
+    The .24 two-chunk ZIP had 1,427 light heads with unsuffixed signal references. Chunk merging now
+    renames both sides. Streamed levels defer signals until the graph is ready and relink arriving heads.
+    Invisible navigation strips stay virtual. Partial end baking keeps one projected remainder.
+    Check visible light cycles, AI stops, graph transitions and bridge paint in BeamNG 0.41 after the update.
+    Compare shadows at the same camera before changing defaults. Keep the three 16 km loads as a separate test.
   - **Generator deck paint (codex.23, 2026-12-15).** Match full lane strips against translated
     asphalt deck triangles. Keep incomplete lines live. In .22 projected asphalt hid the new paint.
     In .23 use the deck texture over matching stretches, retaining approach decals and full nav paths.

@@ -439,6 +439,24 @@ What BeamNG.Earth found costs the engine's own time, unseen by a Lua budget, and
 The load-all (non-streamed) chunked export stays as it was and is the fallback: with the merge of release/enhance-map
 (every chunk road staged for the seam join) it exported the same Holland Village area in 305 s, 429.8 MB, 0 lint errors.
 
+## Driving performance checkpoint
+
+```text
+Seam     stop line in A ---- | ---- lamp in B   -> A emits both, B skips that head
+Before   all signals -> empty graph -> reset discards signals
+After    stream/signals.json -> local graph ready -> nearby signals + phase controllers -> late heads
+Radii    car ---- 300 m projected decals ---- 450 m terrain decals ---- 700 m baked tiles
+Before   invisible deck road -> navigation + projected object
+After    invisible deck road -> navigation only
+Plan     side view  approach ___/=========\___ approach
+                    live ends   deck paint    live ends
+         top view   live ----|=============|---- live
+```
+
+Only bake a continuous, verified part of a marking. Keep the original when there is no safe split.
+Measure graph reset separately from signal setup. Skip optional GC pacing on expensive frames.
+Keep a bounded driving trace outside the level so signal errors cannot evict the drive.
+
 ## 13. Road names at load (2026-12-15)
 
 **The cause of the 5-7 minute load.** A streamed level keeps its road names as zones in `city.sites.json` (the 16 km
@@ -474,3 +492,49 @@ module expects, it changes nothing and the level loads the slow way (logged). Te
 **Not changed:** the parking-spot checks in `sites:finalizeSites` (8-10 s of the 18 s), the zones themselves, the
 load-all export (no stream manifest, so its levels load the game's way).
 
+
+## 14. Building LOD plan (2026-12-16, proposed)
+
+```text
+Plan     camera ---- 650 m -------- 1,200 m -------- 1,800 m
+Today    |         building tiles with native detail levels    |
+Trial    | near detail | simpler shapes | selected silhouettes |
+Section  | doors, roofs| roof outlines   | skyline             |
+Physics  | existing collision range | no new collision meshes |
+```
+
+1. Count the existing CDAE detail levels, triangles and loaded tiles on the test route.
+   Inspect the source of the lite geometry and verify native detail transitions in BeamNG.
+   Compare BeamNG.Earth's approach before adding any new runtime logic.
+2. Start with a distance-only trial to measure the gain available at the cost of the skyline.
+   Test one change at a time. Try the existing native detail levels first. Treat the distances
+   above as hypotheses, measuring from tile bounds and accounting for projected screen size.
+3. If warranted, simplify distant geometry at export. Keep roof height, footprint, colour and
+   prominent silhouettes. Drop small facade and roof details first. Use general size criteria.
+   Keep the close geometry, materials, collision, graph and non-streamed behaviour intact.
+4. Compare fixed camera views and moving passes in both directions. Check missing landmarks,
+   popping, seams, duplicate meshes, collision and memory after revisits. Reject changes that
+   trade fewer draws for worse hitches. Ship only after repeatable gains and visual review.
+
+## 15. Four-kilometre investigation plan (2026-12-16)
+
+```text
+Same 4,000 m square at 2 m/px, same source replay and bridge options
+  A  normal export       -> all assets present
+  B  streamed export     -> 1,800 m building radius
+  C  same streamed ZIP   ->   650 m building radius only
+```
+
+- Use the same expressway and nearby urban streets. Confirm the footprint, route, asset counts
+  and settings before driving. Account for packaging differences such as mesh formats, roads,
+  navigation and vegetation. A vs B measures the whole export mode, not Lua overhead alone.
+- Load in Freeroam, record the engine load time separately from scenery settling, keep the same
+  graphics, camera, vehicle and ten traffic vehicles. Use a common start, heading, speed limit
+  and finish line. Match the route geographically if graph node IDs differ. Check traffic count,
+  damage, route completion and focus. Keep interrupted trials separate.
+- Repeat passes, distinguishing first visits from revisits. Report moving FPS, long frames over
+  100 ms, simulation time vs wall time, RAM, VRAM and sampled CPU and GPU utilisation. Use
+  equivalent frame instrumentation in every mode. Record concurrent work and sampling limits.
+- Compare B vs C for building cost and A vs B for net streaming cost. Check the skyline before
+  choosing a radius. The target is sustained 40–60 FPS with road names, markings and signals.
+  This investigation changes no generator defaults.

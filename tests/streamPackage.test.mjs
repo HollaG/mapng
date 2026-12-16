@@ -16,6 +16,20 @@ test('a streaming request cannot silently export an ordinary level from cached t
     /Streaming requires chunked terrain/);
 });
 
+test('a signal head across a seam follows its stop line while the pole stays local', async () => {
+  const { toNDJSON } = await import('../services/beamngLevelFiles.js');
+  const { exportState } = await import('../services/beamngExportState.js');
+  const saved = exportState.chunkOwns;
+  const head = { class: 'TSStatic', position: [3, 0, 1], signalInstance: 'lamp' };
+  const pole = { class: 'TSStatic', position: [3, 0, 1], name: 'pole' };
+  try {
+    exportState.chunkOwns = x => x < 0;
+    assert.equal(JSON.parse(toNDJSON([head, pole], new Set(['lamp']))).signalInstance, 'lamp');
+    exportState.chunkOwns = x => x >= 0;
+    assert.equal(JSON.parse(toNDJSON([head, pole], new Set())).name, 'pole');
+  } finally { exportState.chunkOwns = saved; }
+});
+
 test('terrain roads leave deck projection intact and do not join to decks at seams', async () => {
   const { exportState } = await import('../services/beamngExportState.js');
   const { toNDJSON } = await import('../services/beamngLevelFiles.js');
@@ -151,7 +165,7 @@ test('the packager writes cells, objects by their bounds, forest by position, th
   const heights = new Float32Array(64).fill(7);
   await pk.addGround({ heights, layers: new Uint8Array(64).fill(1), chunk: { key: '0_0', x0: 0, y0: 0, size: 8, core: [0, 0, 8, 8] }, dz: -2 });
   pk.addObject({ class: 'TSStatic', name: 'ground_0_0_c0_0', shapeName: '/levels/lv/chunks/0_0/g.dae', position: [0, 0, 0] });
-  pk.addObject({ class: 'DecalRoad', name: 'r', nodes: [[1, 1, 5, 6], [3, 1, 5, 6]] });
+  pk.addObject({ class: 'DecalRoad', name: 'r', material: 'road_invisible', overObjects: true, drivability: 1, nodes: [[1, 1, 5, 6], [3, 1, 5, 6]] });
   pk.addForest({ type: 't', pos: [1, 1, 5], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 });
   pk.holdTerrainBlock({ class: 'TerrainBlock', name: 'theTerrain', __parent: 'level_objects', squareSize: 0.1, maxHeight: 1 });
   pk.addGroundCover({ class: 'GroundCover', name: 'mapng_grass_cover', maxElements: 5000, Types: [{ layer: 'Grass' }] });
@@ -166,6 +180,10 @@ test('the packager writes cells, objects by their bounds, forest by position, th
   const key = Object.keys(manifest.objects.cells).find((k) => manifest.objects.cells[k].o);
   const lines = files.get(`levels/lv/stream/objects/o_${key}.ndjson`).trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((o) => o.__k).sort(), ['ground', 'road']);
+  const nav = lines.find(o => o.name === 'r');
+  assert.equal(nav.__navOnly, true);
+  assert.equal(nav.drivability, 1);
+  assert.equal(nav.nodes.length, 2);
   assert.deepEqual(lines.find((o) => o.__k === 'ground').__b, [-8, -8, 0, 8, 8, 1]);
   assert.ok([...files.keys()].some((p) => /stream\/forest\/f_.*\.ndjson$/.test(p)));
   // the start block's heights decode to the cells' (7 - 2 = 5 m)
@@ -180,6 +198,7 @@ test('a streamed merge keeps the level-wide objects in the scene and sends the r
     const z = new JSZip();
     const L = `lv_c${key}`;
     z.file(`levels/${L}/main/MissionGroup/level_objects/items.level.json`, objects.map((o) => JSON.stringify(o)).join('\n'));
+    z.file(`levels/${L}/signals.json`, JSON.stringify({ instances: [{ name: 'head', id: 3, controllerId: 2, pos: [0,0,0] }], controllers: [{ id: 2, name: 'go' }] }));
     if (spawn) z.file(`levels/${L}/main/MissionGroup/PlayerDropPoints/items.level.json`, JSON.stringify({ class: 'SpawnSphere', name: 'spawn', position: [0, 0, 1] }));
     z.file(`levels/${L}/forest/t.forest4.json`, JSON.stringify({ type: 't', pos: [1, 2, 3], rotationMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1 }));
     z.file(`levels/${L}/art/terrains/terrain.ter`, new Uint8Array([9]));
@@ -196,6 +215,9 @@ test('a streamed merge keeps the level-wide objects in the scene and sends the r
     ground: { heights: new Float32Array(64).fill(2), layers: null, materials: ['DefaultMaterial'], chunk: { key: '0_0', x0: 0, y0: 0, size: 8, core: [0, 0, 8, 8] } } });
   await merger.finish();
   const items = (p) => (out.file(p) ? out.file(p).async('string') : '');
+  assert.equal(out.file('levels/lv/signals.json'), null);
+  const signals = JSON.parse(await items('levels/lv/stream/signals.json'));
+  assert.equal(signals.instances[0].name, 'head_c0_0');
   const scene = await items('levels/lv/main/MissionGroup/level_objects/items.level.json');
   const classes = scene.split('\n').filter(Boolean).map((l) => JSON.parse(l).class);
   assert.deepEqual(classes.sort(), ['GroundCover', 'TerrainBlock']);

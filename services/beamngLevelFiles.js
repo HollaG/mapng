@@ -40,7 +40,7 @@ export function cutNodesTo(nodes, owns) {
   return pieces.filter((p) => p.length >= 2);
 }
 
-export function toNDJSON(objects) {
+export function toNDJSON(objects, signalNames = null) {
   const owns = exportState.chunkOwns;
   const dz = exportState.chunkZAdjust;
   return objects
@@ -64,7 +64,11 @@ export function toNDJSON(objects) {
         return pieces.map((nodes, k) => JSON.stringify({ ...rest, ...(pieces.length > 1 ? { name: `${rest.name}~${k}`, persistentId: generatePersistentId() } : {}), nodes, ...(Array.isArray(rest.position) ? { position: nodes[0].slice(0, 3) } : {}) }));
       }
       if (rest.class === 'TSStatic' && GENERATED_MESH.test(rest.shapeName || '')) return [JSON.stringify(rest)];
-      if (Array.isArray(rest.position) && !owns(rest.position[0], rest.position[1])) return [];
+      // A head can be across the chunk seam from its stop line. Emit both
+      // from the same chunk so the merged name still resolves.
+      if (rest.signalInstance && signalNames) {
+        if (!signalNames.has(rest.signalInstance)) return [];
+      } else if (Array.isArray(rest.position) && !owns(rest.position[0], rest.position[1])) return [];
       return [JSON.stringify(rest)];
     })
     .join('\n') + '\n';

@@ -222,6 +222,42 @@ function asphaltApproaches(nodes, decks) {
 }
 
 /**
+ * Bake a deck end only if it shortens a live line without multiplying decals.
+ * Retain the original start for dashed lines so BeamNG keeps its dash phase.
+ */
+export function deckEnd(o, decks, step) {
+  const nodes = o.nodes;
+  if (!nodes || nodes.length < 3 || !(o.textureLength > 0)) return null;
+  const distances = [0];
+  for (let i = 1; i < nodes.length; i++) {
+    const [x,y] = nodes[i];
+    distances.push(distances[i-1] + Math.hypot(x - nodes[i-1][0], y - nodes[i-1][1]));
+  }
+  const onDeck = ([x,y,z]) => Number.isFinite(decks.at(x,y,z));
+  for (const suffix of [true, false]) {
+    if (!suffix && o.material.includes('discontinue')) continue;
+    let i = suffix ? nodes.length - 1 : 0;
+    if (!onDeck(nodes[i])) continue;
+    const dir = suffix ? -1 : 1;
+    while (nodes[i + dir] && onDeck(nodes[i + dir])) i += dir;
+    if (!i || i === nodes.length - 1) continue;
+    const first = suffix ? i : 0, last = suffix ? nodes.length - 1 : i;
+    if (distances[last] - distances[first] < 8) continue;
+    const strips = ribbon({ ...o, nodes: nodes.slice(first, last + 1) }, decks, step);
+    if (!strips) continue;
+    // Adjacent tiles share the same seam row. Shift its UV only once.
+    const seen = new Set();
+    for (const strip of strips) for (const row of strip.rows) {
+      if (!seen.has(row)) row[6] += distances[first] / o.textureLength;
+      seen.add(row);
+    }
+    const live = suffix ? nodes.slice(0, i + 1) : nodes.slice(i);
+    return { strips, live: { ...o, nodes: live, position: live[0].slice(0, 3), __b: undefined } };
+  }
+  return null;
+}
+
+/**
  * Replace complete ground strips. Stage rows by tile, retaining the
  * shared edge and the texture distance across tile and 16-bit mesh splits.
  */
@@ -230,7 +266,7 @@ export async function* bakeMarkings(lines, { ground, decks, mpp, base, put, log,
   const asphaltTiles = new Map();
   let surfaces = 0; let navOnly = 0; let keptAsphalt = 0; let parts = 0;
   let baked = 0; let fallback = 0; let protectedCount = 0; let written = 0;
-  let deckLines = 0, missedDecks = 0;
+  let deckLines = 0, missedDecks = 0, partial = 0;
   let deckSurfaces = 0, approaches = 0;
   for await (const line of lines) {
     const o = JSON.parse(line);
@@ -271,7 +307,15 @@ export async function* bakeMarkings(lines, { ground, decks, mpp, base, put, log,
     if (o.class !== 'DecalRoad' || !paints.has(o.material)) { yield o; continue; }
     const deckLine = o.overObjects && decks && o.material.startsWith('m_line_');
     if ((o.overObjects && !deckLine) || o.drivability > 0 || o.looped || o.__navOnly) { protectedCount++; yield o; continue; }
-    const strips = ribbon(o, deckLine ? decks : ground, Math.min(mpp, 2));
+    let strips = ribbon(o, deckLine ? decks : ground, Math.min(mpp, 2));
+    if (!strips && deckLine) {
+      const split = deckEnd(o, decks, Math.min(mpp, 2));
+      if (split) {
+        partial++;
+        yield split.live;
+        strips = split.strips;
+      }
+    }
     if (!strips) {
       if (deckLine) missedDecks++; else fallback++;
       yield o;
@@ -287,7 +331,7 @@ export async function* bakeMarkings(lines, { ground, decks, mpp, base, put, log,
   }
   decks?.clear();
   log(`stream: replaced deck portions of ${deckSurfaces} projected asphalt roads with textured tops, kept ${approaches} live approach sections`);
-  log(`stream: baked ${deckLines} projected lane lines on bridge decks, kept ${missedDecks} live where the complete strip did not fit`);
+  log(`stream: baked ${deckLines} projected lane lines on bridge decks (including ${partial} partial ends), kept ${missedDecks} live where the complete strip did not fit`);
   if (asphaltTiles.size) await put(base + '/asphalt/main.materials.json', JSON.stringify(asphaltMaterials));
   for (const [key, memory] of asphaltTiles) {
     const file = 'asphalt ' + key;

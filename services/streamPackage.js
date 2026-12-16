@@ -436,7 +436,14 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
         const b = o.__b || objectBounds(o, shapeBounds);
         if (!o.__b && o.class === 'TSStatic' && o.shapeName && !shapeBounds.has(String(o.shapeName).replace(/^\/+/, '').toLowerCase())) unknownShapes++;
         const kind = o.__k || objectKind(o);
-        if (o.class === 'DecalRoad') { if (o.overObjects) objectRoads++; else terrainRoads++; }
+        if (o.class === 'DecalRoad') {
+          // Never spawn invisible join fragments either. Only positive
+          // drivability contributes edges in streamcore.
+          if (o.material === 'road_invisible') o.__navOnly = true;
+          if (o.__navOnly) counts.navOnly = (counts.navOnly || 0) + 1;
+          else if (o.overObjects) objectRoads++;
+          else terrainRoads++;
+        }
         const [i, j] = objectCellOf(frame, (b[0] + b[3]) / 2, (b[1] + b[4]) / 2);
         const key = `${i}_${j}`;
         const out = JSON.stringify({ ...o, __k: kind, __b: b });
@@ -487,7 +494,7 @@ export function createStreamPackager({ put, levelName, W, H, mpp, scratch = null
         counts,
       };
       await put(`${base}/${manifestName}`, JSON.stringify(manifest, null, 1));
-      log(`stream: ${terrainRoads} DecalRoad(s) on terrain, ${objectRoads} projected over objects`);
+      log(`stream: ${terrainRoads} DecalRoad(s) on terrain, ${objectRoads} projected over objects, ${counts.navOnly || 0} navigation only`);
       log(`stream: bridge load ${STREAM_RADII.bridge.load} m, collision ${STREAM_RADII.bridge.collide} m so decks are solid before road projection`);
       log(`stream: ${counts.objects} object(s) in ${[...cellsIndex.values()].filter((c) => c.o).length} cell(s) of ${OBJECT_CELL_M} m (${Object.entries(counts.kinds).map(([k, v]) => `${k} ${v}`).join(', ')}); ${counts.forest} tree and prop item(s), ${counts.grass} grass clump(s) (a layer of its own, loaded within ${STREAM_RADII.grass.load} m), ${groundCovers.length} GroundCover object(s) on the hidden TerrainBlock (${groundCovers.map((g) => g.name).join(", ") || "none"}); ${counts.ground} ground cell(s); ${unknownShapes ? `${unknownShapes} shape(s) with no bounds read (their position, padded, stands for them)` : 'every shape\'s bounds read'}; height encoding zBase ${enc.zBase} m, maxHeight ${enc.maxHeight} m (${(enc.maxHeight / 65536 * 1000).toFixed(2)} mm a step); the start block at (${position.map((v) => v.toFixed(1)).join(', ')}) from ${fromCells} cell(s)`);
       return { manifest, ter };

@@ -186,7 +186,8 @@ export async function exportSceneTree(ex) {
   // Signal posts + heads; each head names its signals.json instance
   // (signalInstance) so core_trafficSignals lights it with the AI's phase.
   if (trafficSignalObjects.length > 0) {
-    zip.file(`${base}/main/MissionGroup/traffic_signals/items.level.json`, toNDJSON(rewriteForLinks(trafficSignalObjects)));
+    const signalNames = new Set((ex.signalData?.instances || []).map(s => s.name));
+    zip.file(`${base}/main/MissionGroup/traffic_signals/items.level.json`, toNDJSON(rewriteForLinks(trafficSignalObjects), signalNames));
   }
 
   if (garageLightObjects.length > 0) {

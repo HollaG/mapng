@@ -5,6 +5,7 @@ import JSZip from 'jszip';
 import { compileTile, compileInfrastructure } from '../services/streamCdae.js';
 import { readTile } from '../scripts/streaming/readTile.mjs';
 import { generateBridgeDAEs, getBridgeMaterialDefs } from '../services/beamngStructureModels.js';
+import { deckEnd } from '../services/streamMarkings.js';
 import { decksFromSolver } from '../services/structures/adapters.js';
 import { describeScene, writeDae } from '../services/daeWorker.js';
 import { buildingTileScene } from '../services/buildingTiles.js';
@@ -306,4 +307,14 @@ test('streamed tiles use final chunk materials and bounds, with per-file fallbac
     assert.deepEqual(compiled.header.objectNames, ['track_steel', 'Colmesh']);
     assert.equal(await out.file(rails[1].shapeName.slice(1)).async('string'), original);
   }
+});
+
+test('a partial bridge stripe keeps the approach and dash phase', () => {
+  const nodes = [0, 5, 10, 15, 20].map(x => [x,0,1,0.15]);
+  const line = { nodes, material: 'm_line_white_discontinue', textureLength: 4, overObjects: true };
+  const split = deckEnd(line, { at: x => x >= 5 ? 1 : NaN }, 2);
+  assert.deepEqual(split.live.nodes, nodes.slice(0,2));
+  assert.equal(split.strips[0].rows[0][6], 5/4);
+  assert.equal(deckEnd(line, { at: x => x < 15 ? 1 : NaN }, 2), null);
+  assert.equal(deckEnd(line, { at: () => NaN }, 2), null);
 });

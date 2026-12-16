@@ -1,8 +1,17 @@
 // chunkMerge.js and chunkedExport.js seamBlendFor: outputs moved into the level's frame, seams taken from neighbours.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { moveObject, rewritePaths, dedupeGroups } from '../services/chunkMerge.js';
+import { mergeLevelData, moveObject, rewritePaths, dedupeGroups } from '../services/chunkMerge.js';
 import { seamBlendFor } from '../services/chunkedExport.js';
+
+test('signal heads and controller names follow the matching chunk', () => {
+  const signals = { instances: [{ name: 'head', id: 3, controllerId: 2, pos: [0,0,0] }],
+    controllers: [{ id: 2, name: 'green' }] };
+  const out = mergeLevelData(null, { signals }, 0,0,0,'1_0',1);
+  const head = moveObject({ class: 'TSStatic', signalInstance: 'head' }, 0,0,0,'1_0');
+  assert.equal(head.signalInstance, out.signals.instances[0].name);
+  assert.equal(out.signals.controllers[0].name, 'green_c1_0');
+});
 
 test('an object and a road move by the chunk offset and get the chunk in their name', () => {
   const o = moveObject({ class: 'TSStatic', name: 'b1', position: [1, 2, 3] }, 10, 20, 5, '1_0');
@@ -29,7 +38,7 @@ test('level-wide objects keep their names (the spawn point, the forest)', () => 
 test('the anchor terrain files stay at the root', () => {
   assert.equal(rewritePaths('levels/a_c0/art/terrains/terrain.ter levels/a_c0/art/terrains/terrain_b.color.png', 'a_c0', 'a', '0_0'), 'levels/a/art/terrains/terrain.ter levels/a/chunks/0_0/art/terrains/terrain_b.color.png');
 });
-import { mergeLevelData } from '../services/chunkMerge.js';
+
 test('level data joined: signal ids per chunk, positions moved, zones from both', () => {
   const sig = { instances: [{ id: 3, name: 'stop 3', controllerId: 1, sequenceId: 0, pos: [0, 0, 0] }], controllers: [{ id: 1 }], sequences: [] };
   let d = mergeLevelData(null, { signals: sig }, 10, 0, 0, 'a', 0);

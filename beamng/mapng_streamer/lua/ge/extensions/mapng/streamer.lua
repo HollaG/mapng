@@ -29,6 +29,7 @@
 local M = {}
 
 local core = require('mapng/streamcore')
+local signals = require('mapng/localsignals')
 local gcpace = require('mapng/gcpace')     -- Lua garbage collection pacing (BeamNG.Earth gcpace.lua, MIT)
 local zoneload = require('mapng/zoneload') -- the level's city sites loaded with one sort
 
@@ -99,6 +100,7 @@ M.cfg = {
   -- are read to the largest radius).
   radiusCaps = { road = 700 },
   decalRoadRadiusM = 450,
+  projectedRadiusM = 300,  -- object clipping is expensive. Asphalt starts fading at 250 m.
   hitchMs = 100,
   -- The engine's deferred work for what we made (BeamNG.Earth governor.lua:56-62, 426-436: new shapes, materials and
   -- textures cost the NEXT frame's engine "Ticking" 50-250 ms, unseen by the Lua budget): each frame's Ticking beyond
@@ -110,6 +112,28 @@ M.cfg = {
 M.radii = {}
 
 local S = nil   -- the level's state (nil: not a streamed level)
+
+-- Batch writes with the ten-second summary. Keep the most recent long drive
+-- across reloads, independent of the game's 15,000-message log cap.
+local function trace(msg, flush)
+  if not S.trace then return end
+  if msg and #S.trace < 256 then
+    S.trace[#S.trace+1] = string.format('%.3f %s', os.clock(), msg)
+  end
+  if not flush or #S.trace == 0 then return end
+  local ok = pcall(function()
+    local path = '/temp/mapng_stream/drive.log'
+    local f = assert(io.open(path, 'a+'))
+    if (f:seek('end') or 0) > 8388608 then
+      f:close()
+      f = assert(io.open(path, 'w'))
+    end
+    f:write(table.concat(S.trace, '\n'), '\n')
+    f:close()
+  end)
+  S.trace = {}
+  if not ok then S.trace = nil; log_('W', 'drive trace unavailable') end
+end
 
 local function newFrameWork()
   return { made = {}, newShapes = {}, deleted = 0, cellsRead = 0, forestMade = 0, forestRemoved = 0, forestTypes = {},
@@ -134,7 +158,9 @@ local function frameWorkText(fw)
   end
   if fw.swapMs then parts[#parts + 1] = string.format('block swap%s %.1f ms', fw.urgent and ' (urgent)' or '', fw.swapMs) end
   if fw.reloadMs then parts[#parts + 1] = string.format('collision reload %.1f ms', fw.reloadMs) end
-  if fw.navMs then parts[#parts + 1] = string.format('road graph map.reset %.1f ms', fw.navMs) end
+  if fw.gcMs and fw.gcMs > 0 then parts[#parts+1] = string.format('GC pacing %.1f ms', fw.gcMs) end
+  if fw.signalMs then parts[#parts+1] = string.format('signal setup %.1f ms', fw.signalMs) end
+  if fw.navMs then parts[#parts + 1] = string.format('road graph total %.1f ms', fw.navMs) end
   if fw.grass then parts[#parts + 1] = 'grass rebuilt' end
   -- (not ours, but beside it: vehicles spawned, removed, or traffic's pooled cars shown / hidden; BeamNG.Earth notes
   -- them for a slow frame too: core.lua:4571-4575, GitHub #594 "freezes as traffic despawns")
@@ -342,12 +368,16 @@ local function spawn(rec, solid)
   if not o:registerObject('') then pcall(function() o:delete() end); return nil end
   placeTransform(o, rec, px, py, pz)
   S.gObjects:addObject(o)
+  if S.signals and rec.signalInstance then pcall(signals.head, S.signals, core_trafficSignals, rec.signalInstance, o:getId(), false) end
   return o:getId()
 end
 
-local function despawn(id)
+local function despawn(id, rec)
   local o = id and scenetree.findObjectById(id)
-  if o then o:delete() end
+  if o then
+    if S.signals and rec.signalInstance then signals.head(S.signals, core_trafficSignals, rec.signalInstance, id, true) end
+    o:delete()
+  end
 end
 
 -- â”€â”€ collision rebuilds (roads.lua 89-104) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -515,7 +545,7 @@ local function radius(kind)
 end
 
 local function loadRadius(rec)
-  return core.loadRadius(rec, radius(rec.__k).load, M.cfg.decalRoadRadiusM)
+  return core.loadRadius(rec, radius(rec.__k).load, M.cfg.decalRoadRadiusM, M.cfg.projectedRadiusM)
 end
 
 local function loadManifest(levelName)
@@ -576,6 +606,17 @@ local function start(levelName)
     fw = newFrameWork(), hitches = {}, shapesSeen = {}, typesSeen = {}, forestDropping = {},
     stats = { hitches = 0, hitchMaxMs = 0, framesTimed = 0, swaps = 0, reloads = 0, objects = 0, items = 0, made = 0, deleted = 0, missingTypes = 0, lastSwapMs = 0, lastReloadMs = 0 },
   }
+  if FS.directoryCreate and io and io.open then
+    pcall(function() FS:directoryCreate('/temp/mapng_stream/', true) end)
+    S.trace = {}
+    trace('level ' .. levelName)
+  end
+  local path = '/levels/' .. levelName .. '/stream/signals.json'
+  if FS:fileExists(path) then
+    local ok, source = pcall(function() return signals.index(decodeJson(readFile(path))) end)
+    if ok then S.signals = source; S.signalTime = 0
+    else log_('E', 'signals: ' .. tostring(source)) end
+  end
   for _, key in ipairs(man.ground.cells or {}) do S.groundCells[key] = true end
   for _, c in pairs(man.objects.cells or {}) do if (c.ext or 0) > S.maxExt then S.maxExt = c.ext end end
   -- (grass on its own finer grid: the same frame with its cell size)
@@ -626,7 +667,7 @@ local function start(levelName)
   end
   tWarm = now() - tWarm
   log_('I', 'moving batch ' .. M.cfg.movingBatch .. ' per queue, render recovery above ' .. M.cfg.renderLimitMs .. ' ms')
-  log_('I', 'active extension mapng_streamer, manifest ' .. levelName .. '/stream/manifest.json, road radius ' .. tostring(radius('road').load) .. ' m, DecalRoad cap ' .. tostring(M.cfg.decalRoadRadiusM) .. ' m')
+  log_('I', 'active extension mapng_streamer, manifest ' .. levelName .. '/stream/manifest.json, road radius ' .. tostring(radius('road').load) .. ' m, DecalRoad cap ' .. tostring(M.cfg.decalRoadRadiusM) .. ' m, projected cap ' .. tostring(M.cfg.projectedRadiusM) .. ' m')
   log_('I', string.format('start took %.2f s: manifest %.2f s, grass %.2f s, forest warm-up %.2f s', now() - t0, tManifest, tGrass, tWarm))
   log_('I', string.format('streamed level %s: %d ground cells, %d object cells, block %d samples at %.2f m', levelName,
     #(man.ground.cells or {}), (function() local n = 0; for _ in pairs(man.objects.cells) do n = n + 1 end; return n end)(), fr.blockPx, fr.mpp))
@@ -690,7 +731,7 @@ local function planObjects(x, y, speed, group, vx, vy)
           end
           local d = core.objDist(e.rec, x, y)
           local trim = S.trimScenery and nearLimits[g.kind] ~= nil
-          local want = core.wantLoaded(d, core.loadRadius(e.rec, r.load, M.cfg.decalRoadRadiusM), e.id ~= nil and not trim)
+          local want = core.wantLoaded(d, core.loadRadius(e.rec, r.load, M.cfg.decalRoadRadiusM, M.cfg.projectedRadiusM), e.id ~= nil and not trim)
           if trim then e.trim = not want and e.id ~= nil end
           if want and not e.id and not e.queued then
             e.queued = true; e.d = d; create[#create + 1] = e
@@ -771,7 +812,7 @@ local function work(budgetMs, x, y, speed)
     local keepBuffer = not e.trim
     e.trim = nil
     if not (M.cfg.pauseRoads and e.rec.__k == 'road') and e.id and (e.dropped or not core.wantLoaded(core.objDist(e.rec, x, y), loadRadius(e.rec), keepBuffer)) then
-      despawn(e.id); e.id = nil; e.queued = false; S.stats.deleted = S.stats.deleted + 1; S.stats.objects = S.stats.objects - 1
+      despawn(e.id, e.rec); e.id = nil; e.queued = false; S.stats.deleted = S.stats.deleted + 1; S.stats.objects = S.stats.objects - 1
       S.fw.deleted = S.fw.deleted + 1
       if e.rec.class == 'DecalRoad' then S.roadsChanged = true end
       if e.solid then wantReload(core.objDist(e.rec, x, y) < 200, true) end
@@ -929,7 +970,9 @@ local function applyNav(res)
     local before = map.getMap and map.getMap()
     if before and type(before.nodes) == 'table' then S.navPersistent = before.nodes end
   end
+  local resetClock = newClock()
   local ok, err = pcall(map.reset, res.nodes)
+  S.stats.resetMs = resetClock()
   if trig then guihooks.trigger = trig end
   if not ok then S.errors = S.errors + 1; log_('E', 'map.reset: ' .. tostring(err)); return end
   local m = map.getMap and map.getMap()
@@ -947,6 +990,8 @@ local function applyNav(res)
   if mr and mr.reset then pcall(mr.reset) end
   S.stats.navMs = clock()
   S.fw.navMs = S.stats.navMs
+  trace(string.format('graph nodes %d edges %d reset %.1f ms total %.1f ms', res.nodeCount, res.edgeCount, S.stats.resetMs, S.stats.navMs))
+  S.pendingSignals = S.signals ~= nil
   S.stats.navApplies = (S.stats.navApplies or 0) + 1
   releaseTraffic()
   S.stats.navNodes, S.stats.navEdges, S.stats.navSnapped = res.nodeCount, res.edgeCount, res.snapped
@@ -1082,7 +1127,7 @@ local function rebase(x, y)
   if dx == 0 and dy == 0 then return end
   log_('I', string.format('rebase by (%.0f, %.0f)', -dx, -dy))
   -- everything made goes and is made again in the new frame
-  for _, c2 in pairs(S.cellRecs) do for _, e in ipairs(c2.recs) do if e.id then despawn(e.id); e.id = nil; e.solid = false end; e.queued = false; e.deleting = false; e.solidQueued = false end end
+  for _, c2 in pairs(S.cellRecs) do for _, e in ipairs(c2.recs) do if e.id then despawn(e.id, e.rec); e.id = nil; e.solid = false end; e.queued = false; e.deleting = false; e.solidQueued = false end end
   S.createQ, S.deleteQ, S.solidQ = {}, {}, {}
   S.stats.objects = 0
   for _, fc in pairs(S.forestCells) do forestClear(fc, math.huge) end
@@ -1141,6 +1186,7 @@ function M.onClientPostStartMission()
 end
 
 function M.onClientEndMission()
+  if S then trace('end', true) end
   pcall(zoneload.uninstall)
   -- (the player's options back as they chose them, if no graph came)
   if heldTraffic then local h = heldTraffic; heldTraffic = nil; h.opts.trafficMode, h.opts.trafficParked, h.opts.trafficPolice = h.v[1], h.v[2], h.v[3] end
@@ -1174,14 +1220,16 @@ local function summary(sm)
   end
   local w = sm.work
   local label = S.probe and ('probe ' .. S.probe .. ' ') or ''
-  log_('I', label .. string.format('last %.0f s: %d frames, worst %.0f ms, %d over 33 ms, %d over 50 ms, %d over 100 ms; made %d, deleted %d, new shapes %d, forest +%d -%d, swaps %d, reloads %d, road graphs %d; Lua worst %.1f ms; engine Ticking worst %.0f ms, %.0f ms over %g charged as debt; Render worst %.0f ms, recovery frames %d total, queued +%d -%d',
+  local line = label .. string.format('last %.0f s: %d frames, worst %.0f ms, %d over 33 ms, %d over 50 ms, %d over 100 ms; made %d, deleted %d, new shapes %d, forest +%d -%d, swaps %d, reloads %d, road graphs %d; Lua worst %.1f ms; engine Ticking worst %.0f ms, %.0f ms over %g charged as debt; Render worst %.0f ms, recovery frames %d total, queued +%d -%d',
     sm.s, sm.n, sm.worst, sm.o33, sm.o50, sm.o100, w.made, w.deleted, w.shapes, w.fm, w.fr, w.swaps, w.reloads, w.navs, sm.luaWorst,
     sm.tickWorst or 0, sm.debt or 0, M.cfg.engineFreeMs, sm.renderWorst, S.stats.renderRests or 0, #S.createQ, #S.deleteQ)
     .. string.format('; %.1f fps, mean streamer %.1f ms', sm.n / sm.s, sm.luaTotal / sm.n)
     .. (sm.renderSamples and string.format(', mean Render %.1f ms', sm.renderTotal / sm.renderSamples) or '')
     .. string.format('; traffic %s, scenery %s, frames <=25ms %.0f%%', active, S.savedLoads and 'near' or 'full', 100 * (sm.fast or 0) / sm.n)
     .. table.concat(phases)
-    .. (sm.sim and string.format('; sim %.2f s / %.2f s wall (%.0f%%), %.2f s with zero sim delta', sm.sim, sm.s, 100 * sm.sim / sm.s, sm.zero or 0) or ''))
+    .. (sm.sim and string.format('; sim %.2f s / %.2f s wall (%.0f%%), %.2f s with zero sim delta', sm.sim, sm.s, 100 * sm.sim / sm.s, sm.zero or 0) or '')
+  log_('I', line)
+  trace(line, true)
 end
 local function newSummary() return { s = 0, n = 0, worst = 0, o33 = 0, o50 = 0, o100 = 0, luaWorst = 0, work = { made = 0, deleted = 0, shapes = 0, fm = 0, fr = 0, swaps = 0, reloads = 0, navs = 0 } } end
 
@@ -1321,6 +1369,7 @@ local function noteFrame(dtReal, dtSim)
   S.hitches[#S.hitches + 1] = text
   if #S.hitches > 50 then table.remove(S.hitches, 1) end
   log_('W', text)
+  trace(text)
 end
 
 -- A parked diagnostic. Replay the same 400 m out-and-back loading path without
@@ -1401,12 +1450,18 @@ end
 
 function M.onUpdate(dtReal, dtSim)
   if not S then return end
+  if S.signals then S.signalTime = S.signalTime + (dtSim or 0) end
   pcall(noteFrame, dtReal, dtSim)
   local luaClock = newClock()
   local ok, err = pcall(function()
     -- A diagnostic freeze must also stop urgent block moves, forest drops and collision reloads.
     if M.cfg.budgetMs == 0 and M.cfg.loadingBudgetMs == 0 then return end
     local x, y, z, vx, vy, speed = focus()
+    if S.trace then
+      local veh = getPlayerVehicle and getPlayerVehicle(0)
+      local model = veh and veh.getJBeamFilename and veh:getJBeamFilename() or 'camera'
+      if model ~= S.model then S.model = model; trace('vehicle ' .. model) end
+    end
     if S.test and probeStep(x, y, speed) then return end
     if speed < 1 then S.still = S.still + (dtReal or 0) else S.still = 0 end
     -- the block: urgent moves at once, the rest a cell a step within the budget (its own pcall: a failure here must
@@ -1452,7 +1507,18 @@ function M.onUpdate(dtReal, dtSim)
     if not S.fw.swapMs then work(budget, x, y, speed) end
     if not S.fw.swapMs or S.reload.urgent then maybeReload() end
     if not S.fw.swapMs and not S.fw.reloadMs then
-      maybeNavgraph(x, y, core.budgetFor(M.cfg, speed, S.still, S.filling), newClock())
+      if S.pendingSignals and S.navAt then
+        S.pendingSignals = false
+        local timer = newClock()
+        local success, count = pcall(signals.activate, S.signals, core_trafficSignals, map,
+          S.navAt[1], S.navAt[2], M.cfg.navWindowM, S.signalTime)
+        S.fw.signalMs = timer()
+        S.stats.signals = success and count or 0
+        trace(string.format('signals %d setup %.1f ms', S.stats.signals, S.fw.signalMs))
+        if not success then S.errors = S.errors+1; log_('E', 'signals: '..tostring(count)) end
+      else
+        maybeNavgraph(x, y, core.budgetFor(M.cfg, speed, S.still, S.filling), newClock())
+      end
     end
     pcall(guardTraffic)
   end)
@@ -1461,7 +1527,8 @@ function M.onUpdate(dtReal, dtSim)
   if S then
     local sta = rawget(_G, 'simTimeAuthority')
     local paused = sta and sta.getPause and sta.getPause() or false
-    local okG, spent, from, to = pcall(gcpace.update, now(), paused)
+    local okG, spent, from, to = pcall(gcpace.update, now(), paused, S.fw.swapMs or S.fw.navMs or S.fw.signalMs)
+    if okG and spent then S.fw.gcMs = spent; S.fw.luaMs = luaClock() end
     if okG and from then S.stats.gcFulls = (S.stats.gcFulls or 0) + 1 end
     S.heapEnd = collectgarbage('count')
   end

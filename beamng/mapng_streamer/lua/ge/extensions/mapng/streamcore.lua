@@ -181,8 +181,11 @@ end
 
 -- DecalRoads share the road group with baked asphalt and paint. The group
 -- bounds stay conservative, while only the live decals use the shorter range.
-function M.loadRadius(rec, load, decalCap)
-  if rec.class == 'DecalRoad' then return math.min(load, decalCap) end
+function M.loadRadius(rec, load, decalCap, projectedCap)
+  if rec.class == 'DecalRoad' then
+    if rec.overObjects and projectedCap then return math.min(load, decalCap, projectedCap) end
+    return math.min(load, decalCap)
+  end
   return load
 end
 

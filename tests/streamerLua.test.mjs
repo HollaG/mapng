@@ -20,6 +20,44 @@ function luaRun(code) {
   try { return execFileSync('luajit', [file], { encoding: 'utf8' }); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+test('streamed signals keep phase dependencies and relink late heads', { skip }, () => {
+  luaRun(`
+    local signals = require('mapng/localsignals')
+    vec3 = function(v) return v end
+    deepcopy = function(t) return t end
+    local function factory()
+      return {onDeserialized=function(self,t) for k,v in pairs(t) do self[k]=v end end}
+    end
+    local source = signals.index({
+      instances={{name='head',pos={5,0},controllerId=1,sequenceId=3},{pos={50,0},controllerId=2},{pos={3,0},controllerId=2}},
+      controllers={{id=1},{id=2}},
+      sequences={{id=3,phases={{controllerIds={1},totalDuration=20},{controllerIds={2},startTime=10,totalDuration=20}}}}
+    })
+    local ts = {newSignal=factory,newController=factory,newSequence=factory}
+    local roads = {findClosestRoad=function(p) return 1,2,p[1]==3 and 24 or 1 end}
+    local lamp
+    ts.setupSignals=function(data,merge,run)
+      assert(run and not merge and #data.controllers==2 and #data.instances==1)
+      assert(data.sequences[1].startTime==-5)
+      lamp=data.instances[1]
+      lamp.linkedObjects=lamp:getSignalObjects()
+      assert(lamp.linkedObjects[1]==8)
+      lamp.getState=function() return 'red',{lights={'red'}} end
+      lamp.setLights=function(self,c) self.light=c[1] end
+    end
+    ts.getSignalByName=function() return lamp end
+    signals.head(source,nil,'head',8,false)
+    assert(signals.activate(source,ts,roads,0,0,25,35)==1)
+    signals.head(source,ts,'head',8,true)
+    signals.head(source,ts,'head',9,false)
+    signals.head(source,ts,'head',9,false)
+    assert(#lamp.linkedObjects==1 and lamp.light=='red')
+    signals.head(source,ts,'head',9,true)
+    assert(#lamp.linkedObjects==0)
+    assert(signals.activate(source,ts,roads,200,0,25,36)==0)
+  `)
+})
+
 test('only the matching streamer holds traffic when two builds are mounted', { skip }, async () => {
   const { STREAMER_FILES, STREAMER_MANIFEST } = await import('../services/streamerModFiles.generated.js');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mapng-mod-')).replaceAll('\\', '/');
@@ -60,6 +98,12 @@ test('the decal cap leaves baked road tiles and their unloading buffer intact', 
     local r = core.loadRadius(decal, load, cap)
     assert(r == 450 and core.loadRadius(tile, load, cap) == 700)
     assert(core.loadRadius(decal, 300, cap) == 300)
+    local projected = {class='DecalRoad', overObjects=true}
+    local p = m.cfg.projectedRadiusM
+    assert(core.loadRadius(projected, load, cap, p) == 300)
+    assert(core.loadRadius(projected, load, 200, p) == 200)
+    assert(core.loadRadius(decal, load, cap, p) == 450)
+    assert(core.loadRadius(tile, load, cap, p) == 700)
     assert(core.loadRadius(decal, load, 700) == 700)
     assert(core.wantLoaded(450, r, false) and not core.wantLoaded(451, r, false))
     assert(core.wantLoaded(545, r, true) and not core.wantLoaded(546, r, true))
@@ -123,6 +167,8 @@ test('the Lua garbage pacing steps the collector before the engine\'s full colle
     for i = 1, 30 do heap = heap + 100; g.update(0.2 + i, false) end
     local stepsLow = steps                   -- garbage well under half the room: no stepping
     heap = live + 0.8 * (g.trigger() - live) -- 80 % of the room: stepping
+    g.update(30.5, false, true)
+    assert(steps == stepsLow, 'do not spend the terrain swap frame stepping the collector')
     g.update(40, false)
     local stepped = steps > stepsLow
     local provokedDriving = g.status().provoked

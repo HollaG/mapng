@@ -75,7 +75,7 @@ export function mergeLevelData(data, part, dx, dy, dz, key, n) {
   if (part.signals) {
     const off = (n + 1) * 1000000; const id = (v) => (Number(v) > 0 ? Number(v) + off : v);
     const g = part.signals;
-    out.signals.controllers.push(...(g.controllers || []).map((c) => ({ ...c, id: id(c.id) })));
+    out.signals.controllers.push(...(g.controllers || []).map((c) => ({ ...c, id: id(c.id), name: c.name ? `${c.name}_c${key}` : c.name })));
     out.signals.sequences.push(...(g.sequences || []).map((q) => ({ ...q, id: id(q.id), name: `${q.name}_c${key}`, phases: (q.phases || []).map((ph) => ({ ...ph, controllerIds: (ph.controllerIds || []).map(id) })) })));
     out.signals.instances.push(...(g.instances || []).map((i) => ({ ...i, id: id(i.id), name: `${i.name}_c${key}`, controllerId: id(i.controllerId), sequenceId: id(i.sequenceId), group: i.group ? `${i.group}_c${key}` : i.group, pos: mv(i.pos, dx, dy, dz) })));
   }
@@ -238,6 +238,8 @@ export function moveObject(o, dx, dy, dz, key) {
   if (Array.isArray(out.position)) out.position = [out.position[0] + dx, out.position[1] + dy, (out.position[2] || 0) + dz];
   if (LINES.has(out.class) && Array.isArray(out.nodes)) out.nodes = out.nodes.map((n) => [n[0] + dx, n[1] + dy, n[2] + dz, ...n.slice(3)]);
   // (level-wide objects keep their names: info.json and the game look them up, e.g. the spawn point, theForest)
+  // BeamNG looks up light heads by the exact merged signal name.
+  if (out.signalInstance) out.signalInstance = `${out.signalInstance}_c${key}`;
   if (out.class !== 'SimGroup' && !LEVEL_WIDE.has(out.class) && typeof out.name === 'string' && out.name) out.name = `${out.name}_c${key}`;
   return out;
 }
@@ -457,10 +459,13 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       await put(`levels/${levelName}/info.json`, JSON.stringify(out, null, 2));
       log(`map view: ${minimap.length} picture tile(s), one per chunk, each at its own place${Array.isArray(sizeM) ? `; level size ${sizeM.map((v) => Math.round(v)).join(' x ')} m` : ''}`);
     }
+    // Stock signals.json is activated before streamed roads exist.
+    const signalsPath = `levels/${levelName}/${stream ? 'stream/' : ''}signals.json`;
+    if (stream) log('stream: defer signal setup until the local road graph is ready');
     if (staged) {
       const sites = await staged.writeJoined(`levels/${levelName}/city.sites.json`, 'sites', (meta) => { meta.dir = `/levels/${levelName}/`; }, { parkingSpots: SITES_MAX_SPOTS });
       if (sites) log(`sites: ${sites.zones} zone(s), ${Math.min(sites.parkingSpots, SITES_MAX_SPOTS)} parking spot(s)`);
-      const signals = await staged.writeJoined(`levels/${levelName}/signals.json`, 'signals', () => {});
+      const signals = await staged.writeJoined(signalsPath, 'signals', () => {});
       if (signals) log(`signals: ${signals.instances} instance(s), ${signals.controllers} controller(s), ${signals.sequences} sequence(s)`);
       await staged.writeJoined(`levels/${levelName}/mapng_probes.json`, 'probes', (meta) => {
         if (bounds) meta.geo = { ...(meta.geo || {}), bounds, worldSize: meta.geo?.worldSize };
@@ -473,7 +478,7 @@ export function createChunkMerger(sink, levelName, { log = () => {}, bounds = nu
       log(`sites: ${s.zones.length} zone(s), ${s.parkingSpots.length} parking spot(s)${all > s.parkingSpots.length ? ` (of ${all}, capped for the game's loader)` : ''}`);
     }
     if (joined?.signals) {
-      await put(`levels/${levelName}/signals.json`, JSON.stringify(joined.signals, null, 2));
+      await put(signalsPath, JSON.stringify(joined.signals, null, 2));
       log(`signals: ${joined.signals.instances.length} instance(s), ${joined.signals.controllers.length} controller(s), ${joined.signals.sequences.length} sequence(s)`);
     }
     if (joined?.probes) {

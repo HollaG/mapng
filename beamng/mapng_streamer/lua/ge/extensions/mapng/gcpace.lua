@@ -87,7 +87,7 @@ end
 
 -- One frame, after the streamer's own work. now: seconds; hidden: no one is driving this frame (paused).
 -- Returns the ms spent stepping, and the heap before and after (KB) when a full collection ran since the last frame.
-function M.update(now, hidden)
+function M.update(now, hidden, busy)
   stats.frames = stats.frames + 1
   local kb = collect('count')
   local prev = st.prevKb
@@ -118,7 +118,7 @@ function M.update(now, hidden)
   noteMin(now, kb)
   local T, live = st.base * M.RATIO, M.live() or kb
   local spent = 0
-  if st.provokedAt then
+  if busy or st.provokedAt then
     -- (waiting for the engine's collection)
   elseif M.PROVOKE and hidden and now - st.lastProvoke >= M.PROVOKE_GAP_S
       and (live - st.base > M.PROVOKE_LIVE * (T - st.base) or kb - st.base > M.PROVOKE_AT * (T - st.base)) then
